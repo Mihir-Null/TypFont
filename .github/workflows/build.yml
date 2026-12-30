@@ -11,51 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  publish-v020:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'f11ea215c0b03ad0c95fb4f6f0722c55b6453da8'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TARGET: f11ea215c0b03ad0c95fb4f6f0722c55b6453da8
-    steps:
-      - name: Verify the previously published Pages build
-        run: |
-          test "$(gh run view 52767856971 --json headSha,conclusion --jq '.headSha + ":" + .conclusion')" = "$TARGET:success"
-          gh run download 52767856971 --name typfont
-          cat > SHA256SUMS <<'EOF'
-          0cec921c427f89e9fd19451ee21b6cd3ae5046eb7410b4fc34efcf9c3d5f9906  comparison.png
-          05e8fed145168e7db3ad4b978166d9f2bf6f39dc920100db1cd2bd82c6d9d808  typfont-demo.zip
-          26cfd6a6ab2040c2eca4e4c7a856933c5c94a4945dc51b2de4a23126bf886a0b  typfont.otf
-          7717f765282470fe47335fedd277f0c7590ef9a59cad755cd49b957db38e2548  typfont.woff2
-          483ecdfad942e3dda01c22c4ea71dd46e51eeb8bd25563797a7f18ad42deceb2  typfont.zip
-          EOF
-          sha256sum -c SHA256SUMS
-      - name: Publish and verify TypFont v0.2.0
-        run: |
-          cat > notes.md <<'EOF'
-          Type or paste Greek letters, number sets and mathematical symbols directly. Choose fences for matrices and vectors, use letter indices in roots, and switch math sizes with `display`, `inline`, `script` and `sscript`.
-
-          The [playground](https://mihir-null.github.io/TypFont/) includes a searchable index of 546 spellings and lets you restore your draft after trying examples. This release also fixes emphasis next to formulas and improves recovery from incomplete input.
-
-          Download **typfont.zip** for the desktop and web fonts, sources and licenses. Extract **typfont-demo.zip** to use the editor offline. **comparison.png** shows 20 examples alongside Typst.
-
-          Based on [TexFont](https://github.com/theblazehen/texfont) by Jasmin Le Roux. The code is licensed under MIT and the fonts under the GUST Font License.
-          EOF
-          gh release create v0.2.0 --target "$TARGET" --title 'TypFont 0.2.0' --notes-file notes.md \
-            typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png SHA256SUMS
-          test "$(gh api "repos/$GH_REPO/commits/v0.2.0" --jq .sha)" = "$TARGET"
-          gh release view v0.2.0 --json url,tagName,isDraft,isPrerelease
-          gh release download v0.2.0 --dir verified
-          cmp SHA256SUMS verified/SHA256SUMS
-          cd verified
-          sha256sum -c SHA256SUMS
-
   build:
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'f11ea215c0b03ad0c95fb4f6f0722c55b6453da8') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -67,6 +23,14 @@ jobs:
           python-version: '3.12'
       - run: uv sync --frozen
       - run: make test
+      - name: Compare size and shaping latency with v0.2.0
+        if: github.repository == 'Mihir-Null/TypFont' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh release download v0.2.0 --pattern 'typfont.otf' --pattern 'typfont.woff2' --dir "$RUNNER_TEMP/baseline"
+          uv run --frozen tests/benchmark.py "$RUNNER_TEMP/baseline" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run --frozen playwright install --with-deps chromium
       - run: make -k browser compare
       - uses: actions/upload-artifact@v4

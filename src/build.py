@@ -1729,7 +1729,7 @@ markup.install(e, cmap, SHOWN)
 def gpos(ids):
     """Horizontal moves are cursive exits with dx, vertical ones exits with dy."""
     def anchor(x, y): return ob.buildAnchor(int(x), int(y))
-    chained = {*SHOWN, "nul"}
+    chained = {*SHOWN, "nul"} & ids.keys()
     cur = ot.Lookup()
     cur.LookupType, cur.LookupFlag = 3, 0
     att = {g: (anchor(0, 0), anchor(*exits.get(g, (advance[g], 0)))) for g in chained}
@@ -1765,7 +1765,11 @@ def gpos(ids):
 def main(out="dist/typfont"):
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    print(f"Building {out} ({len(e.order)} glyphs)", flush=True)
+    generated = len(e.order), len(e.main)
+    e.prune(cmap.values())
+    print(f"Building {out} with {len(e.order)} glyphs and {len(e.main)} lookups "
+          f"(removed {generated[0] - len(e.order)} glyphs and "
+          f"{generated[1] - len(e.main)} unreachable lookups)", flush=True)
     # Two glyph cache bugs in shipped HarfBuzz versions decide the glyph order.
     # 12: ligature lookups confuse ids that are 32768 apart. Visible glyphs come
     # first, as nothing else is left when the final merge runs.
@@ -1799,7 +1803,7 @@ def main(out="dist/typfont"):
     fb.setupHorizontalMetrics(metricsH)
     fb.setupHorizontalHeader(ascent=1050, descent=-550)
     fb.setupNameTable({"familyName": "TypFont", "styleName": "Regular", "psName": "TypFont-Regular", "fullName": "TypFont",
-                       "uniqueFontIdentifier": "TypFont 0.2", "version": "Version 0.200",
+                       "uniqueFontIdentifier": "TypFont 0.3 dev", "version": "Version 0.300 dev",
                        "copyright": "Derived from New Computer Modern (Antonis Tsolomitis) and Latin Modern (B. Jackowski and J. M. Nowacki).",
                        "description": "Typst math in OpenType. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). Modified outlines and new math shaping rules. See NOTICE.md at https://github.com/Mihir-Null/TypFont.",
                        "licenseDescription": "Outlines from New Computer Modern and Latin Modern. This font is released under the GUST Font License.",
@@ -1807,7 +1811,7 @@ def main(out="dist/typfont"):
                        "vendorURL": "https://github.com/Mihir-Null/TypFont"})
     fb.setupOS2(sTypoAscender=1050, sTypoDescender=-550, sTypoLineGap=0, usWinAscent=1050, usWinDescent=550,
                 fsSelection=0xC0, fsType=8, version=4, sxHeight=431, sCapHeight=683)
-    fb.font["head"].fontRevision = 0.2
+    fb.font["head"].fontRevision = 0.3
     fb.setupPost()
     print("Compiling OpenType layout tables", flush=True)
     gsub, gdef = e.build(["ccmp"])

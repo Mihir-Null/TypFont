@@ -116,6 +116,90 @@ class Engine:
         """Run lookup i once more here. All copies share the same data."""
         self.main.append(("same", i, None, "again"))
 
+    def prune(self, encoded):
+        """Keep only substitutions reachable from the character map.
+
+        Never forget a glyph once introduced, even after unconditional
+        replacements. This overestimates what can coexist, but is safe for
+        incomplete input, skipped substitutions and mixed text/math runs.
+        """
+        reachable = {".notdef", *encoded}
+        shared = {source for kind, source, _, _ in self.main if kind == "same"}
+        indices = {}
+        program = []
+
+        def add(mapping):
+            for src, dst in mapping.items():
+                if src in reachable:
+                    if isinstance(dst, str):
+                        reachable.add(dst)
+                    else:
+                        reachable.update(dst)
+
+        def possible(back, ahead):
+            return all(not group.isdisjoint(reachable) for group in back + ahead)
+
+        def narrow(group):
+            return group if group <= reachable else group & reachable
+
+        for index, (kind, data, marks, tag) in enumerate(self.main):
+            if kind == "same":
+                program.append((kind, indices[data], marks, tag))
+                continue
+            # A reused lookup must work for later iterations too. Keep all
+            # its inputs, including those not yet emitted on its first run.
+            if index in shared:
+                if kind == "simple":
+                    reachable.update(data)
+                elif kind == "liga":
+                    for seq in data:
+                        reachable.update(seq)
+                else:
+                    reachable.update(marks)
+                    for back, mapping, ahead in data:
+                        reachable.update(mapping)
+                        reachable.update(*back, *ahead)
+
+            if kind == "simple":
+                data = {g: dst for g, dst in data.items() if g in reachable}
+                add(data)
+            elif kind == "liga":
+                data = {seq: dst for seq, dst in data.items() if all(g in reachable for g in seq)}
+                reachable.update(data.values())
+            else:
+                # A lookup can match the previous substitution's output in
+                # its backtrack (or lookahead on a reverse pass). Resolve
+                # that feedback before narrowing any coverage or class.
+                count = -1
+                while count != len(reachable):
+                    count = len(reachable)
+                    for back, mapping, ahead in data:
+                        if possible(back, ahead):
+                            add(mapping)
+
+                rules = []
+                for back, mapping, ahead in data:
+                    if not possible(back, ahead):
+                        continue
+                    keep = mapping if mapping.keys() <= reachable else {
+                        g: dst for g, dst in mapping.items() if g in reachable
+                    }
+                    if keep:
+                        rules.append(([narrow(group) for group in back], keep,
+                                      [narrow(group) for group in ahead]))
+                data = rules
+                # A visible mark can stop a match without appearing in any
+                # surviving rule. Keep these barriers in the filter.
+                marks = narrow(marks)
+
+            if data:
+                indices[index] = len(program)
+                program.append((kind, data, marks, tag))
+
+        self.main = program
+        self.order = [g for g in self.order if g in reachable]
+        self.kind = {g: self.kind[g] for g in self.order}
+
     # --- output ---
     def _place(self, mapping):
         """Index of a nested lookup containing `mapping`.

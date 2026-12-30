@@ -33,6 +33,8 @@ EXAMPLES = (
     "$root(j, x)$",
     "$display(sum_(i=1)^n i)$",
     "$script(x) + sscript(y)$",
+    r"$ 2 x + 1 &= 5 \ x &= 2 $",
+    r"$ a + b \ c $",
 )
 
 

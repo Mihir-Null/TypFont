@@ -39,7 +39,8 @@ BAD, IGNORE = "syntax_error", "skip"
 A, Z, P, Q = "atom_start", "atom_end", "paren_start", "paren_end"
 UP, DOWN, DIV = "up", "down", "divide"
 COMMA, SEMI, WALL = "comma", "semicolon", "boundary"
-EDGES = {A, Z, UP, DOWN, DIV, COMMA, SEMI}
+ALIGN, BREAK = "alignment_point", "line_break"
+EDGES = {A, Z, UP, DOWN, DIV, COMMA, SEMI, ALIGN, BREAK}
 
 
 def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
@@ -103,6 +104,10 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
         glyph = e.base(f"word_{i}")
         ligatures[key] = glyph
         spell[glyph] = word
+    # A Typst line break is a single backslash followed by whitespace.
+    line_break = e.base("word_line_break")
+    ligatures[raw["\\"], raw[" "]] = line_break
+    spell[line_break] = "\\ "
     e.liga(ligatures, "Typst names and shorthands")
     # A matched prefix inside a longer identifier must not render by itself.
     left = {g for g, w in spell.items() if w[-1].isalpha()}
@@ -137,7 +142,9 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
             emit(g, w, mark("number_start"), "M_n" + w, mark("number_end"))
         elif w == " ":
             emit(g, w, mark("gap"))
-        elif w in ("#", "\\", "&", "$", "`", "@"):
+        elif w == "&" or g == line_break:
+            emit(g, w, ALIGN if w == "&" else BREAK)
+        elif w in ("#", "\\", "$", "`", "@"):
             emit(g, w, BAD)
         elif w == "'":
             emit(g, w, "M_prime")
@@ -226,6 +233,37 @@ def _operands(e):
     e.simple({DIV: BAD, A: IGNORE, Z: IGNORE, WALL: IGNORE}, "finished operands")
 
 
+def _equations(e):
+    """Turn top-level Typst row breaks and alignment points into a table.
+
+    This runs after inner scopes have reduced to atoms. Leave the two
+    dollars in place so the normal layout-depth and recovery passes can
+    still reject the entire expression.
+    """
+    centered, aligned, finish = [e.mark("lines_" + kind) for kind in ("g", "a", "end")]
+    # Continuations like "&= 2" and skipped columns ("&&") are useful.
+    # Ignore alignment points when checking for truly empty rows.
+    e.ctx([([START | {BREAK}], {BREAK: [BAD, BREAK], END: [BAD, END]}, [])],
+          see={A, Z, P, Q}, tag="nonempty lines")
+    # The alternating right/left layout has eight columns per row.
+    e.ctx([([ALIGN] * 7, {ALIGN: BAD}, [])], see=START | {END, BREAK},
+          tag="alignment capacity")
+    e.ctx([([], {s: [s, centered] for s in START}, [{BREAK, ALIGN}])],
+          see={END}, tag="equation table")
+    e.ctx([([], {centered: aligned}, [ALIGN])], see={END}, tag="align columns")
+    e.ctx([([{aligned, centered}], {END: [finish, END]}, [])],
+          see=START, tag="close equation table")
+    # A script or a fraction cannot consume an operand in another cell.
+    e.simple({g: [g, WALL] for g in START | {END, ALIGN, BREAK}})
+    return {
+        centered: ["MK_g", "group_matrix", "group_open"],
+        aligned: ["MK_a", "group_matrix", "group_open"],
+        ALIGN: ["group_close", "AMPv", "group_open"],
+        BREAK: ["group_close", "CRv", "group_open"],
+        finish: ["group_close", "group_close"],
+    }
+
+
 def _groups(e, depth, kinds):
     """Resolve calls and reduce from inner parentheses to outer expressions."""
     mark = e.mark
@@ -276,6 +314,7 @@ def _groups(e, depth, kinds):
     for d in reversed(range(depth + 1)):
         e.simple({v: k for k, v in by_level[d].items()}, "activate scope")
         if d:
+            e.simple({BREAK: BAD, ALIGN: BAD}, "reject nested alignment")
             op, cl = opens[d]["group_open"], close[d]
             e.ctx([([op], {start[k]: active[k] for k in begin}, [])],
                   see=set(close.values()) | {v["group_open"] for v in opens.values()} | START | {END},
@@ -301,11 +340,12 @@ def _groups(e, depth, kinds):
             e.simple({op: WALL, **{g: [g, WALL] for g in done.values()},
                       **{g: [g, WALL] for g in (matched, col, row)}}, "scope walls")
         else:
-            e.ctx([([START], {END: [BAD, END]}, [])], see=EDGES | {P, Q}, tag="empty equation")
-            e.simple({g: [g, WALL] for g in START | {END}})
+            lines = _equations(e)
         e.simple({COMMA: [WALL, "M_s2C", WALL], SEMI: [WALL, "M_s3B", WALL]})
         _operands(e)
-        if d:
+        if not d:
+            e.simple(lines, "emit equation table")
+        else:
             e.simple({**{active[k]: begin[k] for k in begin},
                       **{done[k]: finish[k] for k in begin},
                       matched: ["group_close", "group_open"],

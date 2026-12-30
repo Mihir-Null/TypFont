@@ -1,0 +1,84 @@
+# TypFont
+
+**Type `$(a+b)/sqrt(c)$` in a text field set in TypFont.** The closing dollar sign turns it into a stacked fraction. Delete that sign to edit the expression, or copy the formula to get your original Typst source.
+
+TypFont is an experimental OpenType font for a subset of [Typst math](https://typst.app/docs/reference/math/). The font does all the shaping locally. It needs no editor plugin, JavaScript renderer, or custom HarfBuzz build.
+
+**Based on [TexFont](https://github.com/theblazehen/texfont) by Jasmin Le Roux (theblazehen).** Its [original LaTeX demo](https://theblazehen.github.io/texfont/) inspired this project and its layout engine powers TypFont.
+
+[Download fonts and licenses](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont.zip) · [Download the offline playground](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont-demo.zip) · [Compare with Typst](https://github.com/Mihir-Null/TypFont/releases/latest/download/comparison.png)
+
+## Try it
+
+Extract the playground ZIP and open `index.html`. Click an example to load it into the editable text box. Switch to **Source** to see the same text in a plain font.
+
+For desktop use, install `typfont.otf`, select **TypFont** in an application with OpenType shaping, and type the dollar signs too. For a website, put `typfont.woff2` next to your stylesheet and apply it to the field.
+
+```html
+<style>
+  @font-face {
+    font-family: TypFont;
+    src: url("./typfont.woff2") format("woff2");
+  }
+  textarea {
+    font: 24px/3 TypFont, serif;
+    text-rendering: geometricPrecision;
+  }
+</style>
+<textarea wrap="off">$x = (-b plus.minus sqrt(b^2 - 4 a c))/(2 a)$</textarea>
+```
+
+## What to type
+
+| Input | Result |
+| --- | --- |
+| `$x_i^2$`, `$x^(n+1)$`, `$x^-12$` | Subscripts and superscripts |
+| `$(a+b)/sqrt(c)$`, `$frac(a+b, sqrt(c))$` | The same stacked fraction |
+| `$((x+1))/y$` | A fraction that keeps parentheses around the numerator |
+| `$root(3, x)$`, `$binom(n,k)$` | Indexed root and binomial coefficient |
+| `$alpha + beta != gamma$`, `$x in RR => x^2 >= 0$` | Named symbols and arrow shorthands |
+| `$ sum_(i=1)^n i = (n (n+1))/2 $` | Display-size summation with limits above and below |
+| `$ integral_0^1 x^2 dif x = 1/3 $` | Integral with scripts |
+| `$mat(1,2;3,4)$`, `$vec(x,y,z)$` | Matrix or column vector |
+| `$cases(x "if" x >= 0, -x "otherwise")$` | Piecewise expression with quoted text |
+| `$floor(x) + ceil(y)$`, `$abs(x)$`, `$norm(v)$` | Sized delimiters |
+| `$hat(x) + arrow(v)$`, `$overline(a+b)$` | Accents and bars |
+| `$bb(R)$`, `$cal(A)$`, `$frak(g)$`, `$bold(x)$` | Math alphabets |
+| `*bold*`, `_italic_`, `` `code` `` | Single-line text styles |
+| `= Title`, `== Section`, `=== Subsection` | Headings at the start of a shaping run |
+
+Use spaces between variables, as in `$a b$`. Several letters together denote a name, such as `alpha` or `sin`. Quote words inside an equation. Use matching spaces at both dollar signs for display style, or leave both spaces out for inline math. See [symbol names](src/typst_symbols.py) and [recognized calls](src/frontend.py).
+
+## Limits
+
+- A formula must fit in a single shaping run. Line breaks, font fallback, syntax highlighting and some editors split text into separate runs. Allow enough line height for tall expressions. A font cannot create a block or move surrounding lines.
+- The parser supports up to seven levels of layout groups. Each script and fraction argument uses a level, and a matrix uses three. Use parentheses for repeated powers. Up to three consecutive fraction slashes can be reduced at one level.
+- Incomplete formulas and many unsupported inputs stay as source. This is a finite grammar, so some unsupported expressions can still display incorrectly. It does not evaluate Typst code, resolve user-defined names, import packages, implement named function arguments or lay out multiline equations.
+- The font uses Computer Modern metrics and TexFont's layout algorithms. Spacing, sizes and optical details can differ from Typst. Plain text and markup primarily support Latin characters. Selection and cursor behavior depend on the host application.
+- The underlying text is the accessible source. For published documents that need semantic math, page layout or precise Typst output, use the Typst compiler.
+
+## Build and test
+
+Use [uv](https://docs.astral.sh/uv/), Python 3.12 or later and GNU Make 4.3 or later. The source outlines are included. The initial build takes several minutes and several GB of memory.
+
+```sh
+uv sync --frozen
+make build        # dist/typfont.otf and dist/typfont.woff2
+make test         # HarfBuzz layout, editing fallback, metadata and markup
+make site         # _site/ plus both ZIP downloads in dist/
+make serve        # http://127.0.0.1:8792/
+```
+
+Without Make, run `uv run --frozen src/build.py` and `uv run --frozen tools/package.py` from the repository root. For browser tests, install Chromium with `uv run --frozen playwright install chromium` or set `CHROMIUM` to an existing executable. Run `make check` to test the playground and generate `dist/comparison.png` with side-by-side TypFont and Typst renders. For individual glyph positions, run `uv run tests/shape.py '$a/b$'`.
+
+## How the font works
+
+1. The build compiles Typst spellings and syntax into OpenType glyph substitutions. Each math token retains a temporary copy of its spelling so malformed expressions can revert to source.
+2. Contextual substitutions match nested groups, identify function arguments and mark operand boundaries. Scripts bind before fractions. A slash wraps its two operands as the numerator and denominator of a fraction.
+3. TexFont's layout machinery measures each box using invisible digits, then positions glyphs with cursive attachments. The text field itself never changes.
+
+The build workflow tests pushes and pull requests. On a repository with GitHub Pages enabled and **GitHub Actions** selected as the source, the main branch publishes the playground. A version tag such as `v0.1.0` publishes the tested downloads as a GitHub release.
+
+## Credits and licenses
+
+[TexFont](https://github.com/theblazehen/texfont) © 2026 Jasmin Le Roux. The generator, tests and site use the [MIT license](LICENSE). The source fonts and both generated font files use the [GUST Font License](sources/GUST-FONT-LICENSE.txt), incorporating [LPPL 1.3c](sources/LPPL-1.3c.txt) or later. New Computer Modern is by Antonis Tsolomitis and Latin Modern by Bogusław Jackowski and Janusz M. Nowacki. See [NOTICE.md](NOTICE.md) for provenance, changes and links to the original distributions.

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TypFont — An OpenType font for Typst math</title>
+  <meta name="description" content="Type Typst equations in a text box, watch them take shape, and copy the original source. Try TypFont and download the desktop and web fonts.">
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="preload" as="font" type="font/woff2" href="./typfont.woff2" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./editor.js" defer></script>
+</head>
+<body>
+  <header class="wrap">
+    <a href="./" class="brand"><img src="./mark.svg" width="34" height="34" alt="">TypFont</a>
+    <nav aria-label="Main">
+      <a href="#examples">Examples</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/Mihir-Null/TypFont">GitHub
+        <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M4 3h9v9"/></svg>
+      </a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">Type math.<br><em>Keep the source.</em></h1>
+        <p>An OpenType font that renders Typst math as you type. Copy a formula to get the original text.</p>
+        <div class="download">
+          <a class="primary" href="./typfont.zip" download>
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>
+            Download TypFont
+          </a>
+          <span>OTF + WOFF2</span>
+        </div>
+      </div>
+
+      <div id="editor">
+        <div class="sheet">
+          <div class="toolbar">
+            <label for="formula">Live editor</label>
+            <div class="toggle" role="radiogroup" aria-label="Editor font">
+              <label><input type="radio" name="display" id="typeset" checked><span>Typeset</span></label>
+              <label><input type="radio" name="display" id="source"><span>Source</span></label>
+            </div>
+          </div>
+          <div class="paper">
+            <textarea id="formula" rows="1" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="hint">$x = (-b plus.minus sqrt(b^2 - 4 a c))/(2 a)$</textarea>
+          </div>
+          <div class="readout" hidden>
+            <code id="mirror" aria-hidden="true"></code>
+            <button id="copy" type="button" aria-label="Copy source" title="Copy source">
+              <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"/><path d="M12 4v-.5A1.5 1.5 0 0 0 10.5 2h-7A1.5 1.5 0 0 0 2 3.5v8A1.5 1.5 0 0 0 3.5 13H4"/></svg>
+            </button>
+            <span role="status"></span>
+          </div>
+        </div>
+        <div class="tip">
+          <span id="hint">Type math between <code>$</code> signs or try <code>*bold*</code>.</span>
+          <button id="reset" type="button" hidden>Reset</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="examples">
+      <div class="heading">
+        <h2>Examples</h2>
+        <p hidden>Select an example to try it in the editor.</p>
+      </div>
+      <div class="samples">
+        <div><h3>Fractions &amp; roots</h3><span aria-hidden="true">$(a+b)/sqrt(c)$</span><code>$(a+b)/sqrt(c)$</code></div>
+        <div><h3>Scripts</h3><span aria-hidden="true">$x_i^2$</span><code>$x_i^2$</code></div>
+        <div><h3>Greek letters</h3><span aria-hidden="true">$alpha + beta = gamma$</span><code>$alpha + beta = gamma$</code></div>
+        <div><h3>Summation</h3><span aria-hidden="true">$ sum_(i=1)^n i = (n (n+1))/2 $</span><code>$ sum_(i=1)^n i = (n (n+1))/2 $</code></div>
+        <div><h3>Matrices</h3><span aria-hidden="true">$mat(1,2;3,4)$</span><code>$mat(1,2;3,4)$</code></div>
+        <div><h3>Text styles</h3><span aria-hidden="true">*bold* and _italic_</span><code>*bold* and _italic_</code></div>
+      </div>
+    </section>
+
+    <section id="install">
+      <h2>Use TypFont</h2>
+      <div class="usage">
+        <div>
+          <h3>On your computer</h3>
+          <p>Open <a download href="./typfont.otf">typfont.otf</a> and choose Install. In an app that supports OpenType shaping, select TypFont and type <code>$a/b$</code>. The closing dollar sign stacks the fraction.</p>
+          <p>Keep each formula on one line, leave ligatures enabled, and use generous line spacing for taller equations.</p>
+        </div>
+        <div>
+          <h3>On your website</h3>
+          <p>Save <a download href="./typfont.woff2">typfont.woff2</a> next to your stylesheet. Apply the font directly to an editable field.</p>
+          <pre><code>@font-face {
+  font-family: TypFont;
+  src: url("./typfont.woff2") format("woff2");
+}
+
+textarea {
+  font: 24px/3 TypFont, serif;
+  text-rendering: geometricPrecision;
+}</code></pre>
+        </div>
+      </div>
+    </section>
+    <section class="about">
+      <h2>How it works</h2>
+      <div>
+        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. You can switch fonts to see the source, and the math works even with JavaScript turned off.</p>
+        <p>The font recognizes <a href="https://github.com/Mihir-Null/TypFont#readme">a subset of Typst math and text markup</a>. It cannot run Typst code, import packages, or lay out a document. Results depend on how your app shapes text.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>TypFont builds on <a href="https://github.com/theblazehen/texfont">TexFont</a> by Jasmin Le Roux (theblazehen).</p>
+    <p><a href="https://github.com/Mihir-Null/TypFont/blob/main/LICENSE">MIT code</a>
+      <a href="./GUST-FONT-LICENSE.txt">GUST Font License</a>
+      <a href="./NOTICE.md">Credits</a>
+    </p>
+  </footer>
+</body>
+</html>

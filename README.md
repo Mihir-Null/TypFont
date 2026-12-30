@@ -6,13 +6,13 @@ TypFont is an experimental OpenType font for a subset of [Typst math](https://ty
 
 **Based on [TexFont](https://github.com/theblazehen/texfont) by Jasmin Le Roux (theblazehen).** Its [original LaTeX demo](https://theblazehen.github.io/texfont/) inspired this project and its layout engine powers TypFont.
 
-[Download fonts and licenses](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont.zip) · [Download the offline playground](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont-demo.zip) · [Compare with Typst](https://github.com/Mihir-Null/TypFont/releases/latest/download/comparison.png)
+[Try the live playground](https://mihir-null.github.io/TypFont/) · [Download fonts and licenses](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont.zip) · [Download the offline playground](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont-demo.zip) · [Compare with Typst](https://github.com/Mihir-Null/TypFont/releases/latest/download/comparison.png)
 
 ![TypFont rendering the quadratic formula above the original Typst source](docs/editor.png)
 
 ## Try it
 
-Extract the playground ZIP and open `index.html`. Click an example to load it into the editable text box. Switch to **Source** to see the same text in a plain font.
+Open the [playground](https://mihir-null.github.io/TypFont/) or extract the offline ZIP and open `index.html`. Click an example to load it into the editable text box. Switch to **Source** to see the same text in a plain font.
 
 For desktop use, install `typfont.otf`, select **TypFont** in an application with OpenType shaping, and type the dollar signs too. For a website, put `typfont.woff2` next to your stylesheet and apply it to the field.
 

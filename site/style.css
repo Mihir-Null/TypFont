@@ -99,6 +99,8 @@ h1 em { color: var(--accent); }
   font-weight: 600;
 }
 .toolbar > label { cursor: text; }
+.joined-label, .joined .toggle { display: none; }
+.joined .joined-label { display: block; color: var(--muted); font-size: 13px; }
 .toggle {
   display: flex;
   padding: 3px;
@@ -138,7 +140,9 @@ textarea {
   display: block;
   resize: none;
   width: 100%;
-  height: clamp(184px, 16vw, 228px);
+  --paper-height: clamp(184px, 16vw, 228px);
+  height: max(var(--paper-height), 1lh);
+  max-height: max(var(--paper-height), 75vh);
   border: 0;
   outline: 0;
   background: transparent;
@@ -146,10 +150,10 @@ textarea {
   caret-color: var(--accent);
   padding-inline: 12px;
   text-align: center;
-  font: clamp(30px, 3.9vw, 52px)/3 TypFont, serif;
+  font: clamp(30px, 3.9vw, 52px)/var(--math-height, 3) TypFont, serif;
   text-rendering: geometricPrecision;
   /* Center one editable line while retaining scroll access to longer input. */
-  padding-block: calc((clamp(184px, 16vw, 228px) - 1lh) / 2);
+  padding-block: max(0px, (var(--paper-height) - 1lh) / 2);
 }
 .sheet:has(#source:checked) textarea {
   white-space: pre-wrap;
@@ -174,9 +178,9 @@ textarea {
   white-space: pre;
   text-rendering: geometricPrecision;
   color: var(--ink);
-  font: 22px/3 TypFont, serif;
+  font: 22px/var(--math-height, 3) TypFont, serif;
   text-align: center;
-  max-height: 3em;
+  max-height: min(1lh, 60vh);
 }
 #copy {
   display: grid;
@@ -346,7 +350,7 @@ footer a + a { margin-left: 16px; }
   .primary { padding: 13px; font-size: 15px; gap: 7px; }
   .download span { font-size: 12px; }
   .toolbar { padding: 10px 12px 10px 16px; }
-  textarea { height: 144px; padding-block: calc((144px - 1lh) / 2); }
+  textarea { --paper-height: 144px; }
   .sheet:has(#source:checked) textarea { padding: 16px; font-size: 16px; }
   .readout { padding: 8px 8px 8px 14px; }
   #mirror { font-size: 13px; }

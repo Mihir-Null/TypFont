@@ -11,13 +11,21 @@ from typst_symbols import symbols
 
 # Each function supplies material before its first argument and after its
 # last one. A comma inside a binary call closes one group and opens the next.
+ACCENTS = {
+    "hat": "acc_hat", "tilde": "acc_tilde", "macron": "acc_bar", "dash": "overline",
+    "dot": "acc_dot", "dot.double": "acc_ddot", "diaer": "acc_ddot",
+    "dot.triple": "acc_dddot", "dot.quad": "acc_ddddot",
+    "caron": "acc_check", "breve": "acc_breve", "circle": "acc_mathring",
+    "acute": "acc_acute", "acute.double": "acc_doubleacute", "grave": "acc_grave",
+    "arrow": "acc_vec", "arrow.r": "acc_vec", "->": "acc_vec",
+    "arrow.l": "acc_vecleft", "<-": "acc_vecleft",
+    "arrow.l.r": "acc_vecboth", "<->": "acc_vecboth",
+    "harpoon": "acc_harpoon", "harpoon.rt": "acc_harpoon", "harpoon.lt": "acc_harpoonleft",
+}
+BRACES = {"overbrace": "M_sup", "underbrace": "M_sub"}
 UNARY = {
+    **ACCENTS, "bar": "acc_bar",
     "sqrt": "sqrt", "overline": "overline", "underline": "underline",
-    "overbrace": "overbrace", "underbrace": "underbrace",
-    "hat": "acc_hat", "tilde": "acc_tilde", "arrow": "acc_vec",
-    "dot": "acc_dot", "dot.double": "acc_ddot", "dot.triple": "acc_dddot",
-    "bar": "acc_bar", "caron": "acc_check", "breve": "acc_breve",
-    "acute": "acc_acute", "grave": "acc_grave", "circle": "acc_mathring",
     "bold": "F_bf", "upright": "F_rm", "italic": "F_it", "bb": "F_bb",
     "cal": "F_cal", "scr": "F_scr", "frak": "F_frak", "sans": "F_sf",
     "mono": "F_tt", "op": "ar_operatorname",
@@ -82,7 +90,7 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     for name, width in {"thin": ",", "med": "medspace", "thick": "thickspace",
                         "quad": "quad", "wide": "qquad"}.items():
         words[name] = "sp_" + cname(width)
-    calls = {name + "(": name for name in (*UNARY, *BINARY, *STYLES, *PAIRS, *TABLES)
+    calls = {name + "(": name for name in (*UNARY, *BRACES, *BINARY, *STYLES, *PAIRS, *TABLES, "accent")
              if len(name) > 1}
     for space in ("", " "):
         for index in ROOT_INDICES:
@@ -93,7 +101,7 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
                 calls[f'{fn}(delim:{space}"{pair[0]}",'] = f"{fn}_{key}"
     spell = {g: c for c, g in raw.items() if g != quote}
     ligatures = {}
-    for i, word in enumerate(sorted(set(words) | set(calls))):
+    for i, word in enumerate(sorted(set(words) | set(calls) | set(ACCENTS))):
         assert len(word) > 1, word
         if '"' in word:
             # Quoted characters have already become protected marks.
@@ -116,6 +124,9 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
           see=START | {END, qo, qc} | set(quoted.values()), base=True, tag="unknown identifier")
 
     expansion, saved = {}, {}
+    # Keep accent names distinct until the parser knows if they are the
+    # second argument of accent(...). Elsewhere, "arrow" is still →.
+    selectors = {name: mark(f"selector_{i}") for i, name in enumerate(ACCENTS)}
 
     def emit(glyph, spelling, *values):
         backup = mark("save_" + glyph)
@@ -136,6 +147,8 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
             emit(g, w, "group_close", mark("end_" + w))
         elif w in ("^", "_", "/", ",", ";"):
             emit(g, w, {"^": UP, "_": DOWN, "/": DIV, ",": COMMA, ";": SEMI}[w])
+        elif w in selectors:
+            emit(g, w, A, selectors[w], Z)
         elif w in words:
             emit(g, w, A, "M_" + words[w], Z)
         elif w in string.digits:
@@ -172,7 +185,8 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     e.ctx([(["more_digits"], {"number_start": IGNORE}, [])], see=cuts)
     e.ctx([(["signed"], {"number_start": IGNORE}, [])], see=cuts | {"number_end"})
     e.simple({"number_start": A, "number_end": Z, "more_digits": IGNORE})
-    return saved
+    ordinary = {g: "M_" + words[name] if name in words else BAD for name, g in selectors.items()}
+    return saved, selectors, ordinary
 
 
 def _depth(e, depth, opens, close, tag):
@@ -264,7 +278,7 @@ def _equations(e):
     }
 
 
-def _groups(e, depth, kinds):
+def _groups(e, depth, kinds, selectors):
     """Resolve calls and reduce from inner parentheses to outer expressions."""
     mark = e.mark
     levels = range(1, depth + 1)
@@ -286,6 +300,12 @@ def _groups(e, depth, kinds):
     for name, token in (UNARY | BINARY).items():
         begin[name] = [A, "M_" + token, "group_open"]
         finish[name] = ["group_close", Z]
+    for name in BRACES:
+        begin[name] = [A, "M_" + name, "group_open"]
+        finish[name] = ["group_close", Z]
+    # Only a recognized selector changes active_accent into a normal call.
+    begin["accent"] = [A, BAD, "group_open"]
+    finish["accent"] = ["group_close", Z]
     for name, token in STYLES.items():
         begin[name] = [A, "group_open", "M_" + token]
         finish[name] = ["group_close", Z]
@@ -310,6 +330,10 @@ def _groups(e, depth, kinds):
     vertical = {active[k] for k in tables} - matrices
     single = {active[k] for k in begin if k in UNARY or k in STYLES or k.startswith("root_")}
     matched = mark("argument_separator")
+    annotations = {name: mark(name + "_label") for name in BRACES}
+    accent_sep = mark("accent_separator")
+    chosen = {name: mark("chosen_" + g) for name, g in selectors.items()}
+    breaks = {matched, accent_sep, *annotations.values()}
     col, row = mark("column"), mark("row")
     for d in reversed(range(depth + 1)):
         e.simple({v: k for k, v in by_level[d].items()}, "activate scope")
@@ -324,21 +348,32 @@ def _groups(e, depth, kinds):
                    for k in begin] + [([set(done.values())], {"end_" + c: BAD for c in ")]}"}, [])],
                   see=set(close.values()), tag="delimiter type")
             e.ctx([([binary], {COMMA: matched}, []),
+                   ([active["accent"]], {COMMA: accent_sep, SEMI: BAD}, []),
+                   *[([active[k]], {COMMA: g, SEMI: BAD}, []) for k, g in annotations.items()],
                    ([single], {COMMA: BAD, SEMI: BAD}, []),
                    ([matrices], {COMMA: col, SEMI: row}, []),
                    ([vertical], {COMMA: row, SEMI: BAD}, [])],
-                  see=set(active.values()) | set(done.values()) | {matched}, tag="arguments")
+                  see=set(active.values()) | set(done.values()) | breaks, tag="arguments")
             e.ctx([([binary], {done[k]: BAD for k in BINARY}, []),
-                   ([matched], {COMMA: BAD}, [])],
-                  see=set(active.values()) | set(done.values()), tag="binary arity")
+                   ([breaks], {COMMA: BAD, SEMI: BAD}, [])],
+                  see=set(active.values()) | set(done.values()), tag="argument count")
+            # Only a single bare accent symbol may stand after this comma.
+            # Outer calls see inner calls as groups and cannot take their names.
+            e.ctx([([accent_sep, A], {g: chosen[k] for k, g in selectors.items()},
+                    [Z, done["accent"]])],
+                  see=EDGES | {P, Q, "M_prime", "group_open", "group_close", "group_lr"},
+                  tag="accent selector")
+            e.ctx([([], {active["accent"]: active[k]}, [g]) for k, g in chosen.items()],
+                  see=set(active.values()) | set(done.values()), tag="resolve accent")
+            e.simple(dict.fromkeys(chosen.values(), IGNORE))
             # The empty space between two calls is fine. Inside a call, each
             # argument must have content between its opening and closing edges.
-            sep = {matched, col, row}
+            sep = breaks | {col, row}
             e.ctx([([set(active.values()) | sep],
                     {g: [BAD, g] for g in set(done.values()) | sep}, [])],
                   see=EDGES | {P, Q}, tag="empty argument")
             e.simple({op: WALL, **{g: [g, WALL] for g in done.values()},
-                      **{g: [g, WALL] for g in (matched, col, row)}}, "scope walls")
+                      **{g: [g, WALL] for g in sorted(sep)}}, "scope walls")
         else:
             lines = _equations(e)
         e.simple({COMMA: [WALL, "M_s2C", WALL], SEMI: [WALL, "M_s3B", WALL]})
@@ -348,7 +383,9 @@ def _groups(e, depth, kinds):
         else:
             e.simple({**{active[k]: begin[k] for k in begin},
                       **{done[k]: finish[k] for k in begin},
-                      matched: ["group_close", "group_open"],
+                      # The layout engine pairs a brace with its script.
+                      **{g: ["group_close", BRACES[k], "group_open"] for k, g in annotations.items()},
+                      accent_sep: IGNORE, matched: ["group_close", "group_open"],
                       col: ["group_close", "AMPv", "group_open"],
                       row: ["group_close", "CRv", "group_open"]}, "emit call")
 
@@ -356,8 +393,16 @@ def _groups(e, depth, kinds):
 def install(e, cmap, char_tok, cmd_tok, alph, kinds, depth, cname):
     mark = e.mark
     mark(BAD, IGNORE, P, Q, WALL, "group_open", "group_close", "group_lr", "group_matrix", *sorted(EDGES))
-    saved = _lex(e, cmap, char_tok, cmd_tok, alph, cname)
-    _groups(e, depth, kinds)
+    saved, selectors, ordinary = _lex(e, cmap, char_tok, cmd_tok, alph, cname)
+    _groups(e, depth, kinds, selectors)
+    e.simple(ordinary, "ordinary symbols outside accent calls")
+
+    # Single glyphs use the small accent with italic correction. For a
+    # compound base, let the existing width registers choose a wider form.
+    wide = {"M_acc_hat": "M_acc_widehat", "M_acc_tilde": "M_acc_widetilde"}
+    atoms = {g for g in e.kind if g.startswith("M_")}
+    e.ctx([([], {g: g for g in wide}, ["group_open", atoms, "group_close"]),
+           ([], wide, [])], see={"group_lr", "group_matrix"}, tag="compound accents")
     # Number the *layout* groups, including implicit groups for scripts, the
     # two halves of fractions and individual matrix cells.
     opens = {d: {"group_open": f"vo_{d}_g", "group_lr": f"vo_{d}_l",

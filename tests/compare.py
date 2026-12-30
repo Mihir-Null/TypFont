@@ -35,6 +35,11 @@ EXAMPLES = (
     "$script(x) + sscript(y)$",
     r"$ 2 x + 1 &= 5 \ x &= 2 $",
     r"$ a + b \ c $",
+    '$underbrace(a+b+c, "sum")$',
+    "$overbrace(1 + dots.c + n, n)$",
+    "$hat(a+b) + tilde(x+y)$",
+    "$arrow.l(x) + arrow.l.r(y)$",
+    "$accent(x, harpoon)$",
 )
 
 

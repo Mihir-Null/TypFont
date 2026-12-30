@@ -13,8 +13,25 @@ const restore = document.querySelector('#restore');
 let edited = false;
 let draft;
 
+// A physical newline ends a browser shaping run. For a single equation
+// only, let the preview see it as Typst whitespace. The editable source,
+// quoted strings, separate equations and clipboard are never rewritten.
+function previewLine(value) {
+  const equation = value.trim();
+  if (!equation.includes('\n') || !/^\$(?:[^"$]|"[^"\n]*")+\$$/.test(equation)) return value;
+  return equation.replace(/[ \t]*\n[ \t]*/g, ' ');
+}
+
 function updateMirror() {
-  mirror.textContent = formula.value;
+  const value = formula.value;
+  const preview = previewLine(value);
+  const joined = preview !== value && !typeset.disabled;
+  if (joined) source.checked = true;
+  editor.classList.toggle('joined', joined);
+  const breaks = preview.includes('$') ? (preview.match(/\\ +/g) || []).length : 0;
+  const height = breaks ? Math.min(16, 2.2 + 1.8 * breaks) : 3;
+  editor.style.setProperty('--math-height', height);
+  mirror.textContent = preview;
   mirror.scrollLeft = mirror.scrollWidth;
   mirror.scrollTop = mirror.scrollHeight;
 }
@@ -60,6 +77,7 @@ if (document.fonts) {
   }).catch(() => {
     source.checked = true;
     typeset.disabled = true;
+    updateMirror();
     document.querySelector('#font-error').hidden = false;
   });
 }

@@ -91,7 +91,9 @@ DELIM_CMDS = {
 }
 
 ACCENTS = {"hat": 0x302, "tilde": 0x303, "vec": 0x20D7, "dot": 0x307, "ddot": 0x308, "bar": 0x304,
-           "check": 0x30C, "breve": 0x306, "acute": 0x301, "grave": 0x300, "mathring": 0x30A, "dddot": 0x20DB}
+           "check": 0x30C, "breve": 0x306, "acute": 0x301, "grave": 0x300, "mathring": 0x30A, "dddot": 0x20DB,
+           "ddddot": 0x20DC, "doubleacute": 0x30B, "vecleft": 0x20D6, "vecboth": 0x20E1,
+           "harpoon": 0x20D1, "harpoonleft": 0x20D0}
 WIDE = {"widehat": 0x302, "widetilde": 0x303}  # these grow with what they cover
 OVERLINES = ["overline"]
 

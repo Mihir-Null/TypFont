@@ -8,7 +8,7 @@ TypFont is an experimental OpenType font for a subset of [Typst math](https://ty
 
 [Try the live playground](https://mihir-null.github.io/TypFont/) · [Download fonts and licenses](https://mihir-null.github.io/TypFont/typfont.zip) · [Download the offline playground](https://mihir-null.github.io/TypFont/typfont-demo.zip) · [Compare with Typst](https://mihir-null.github.io/TypFont/comparison.png)
 
-These links follow the latest tested Pages build. For a pinned version, see [tagged releases](https://github.com/Mihir-Null/TypFont/releases).
+These links follow the latest tested Pages build. The [v0.2.0 release](https://github.com/Mihir-Null/TypFont/releases/tag/v0.2.0) is the stable snapshot before aligned rows and expanded accents.
 
 ![TypFont rendering the quadratic formula above the original Typst source](docs/editor.png)
 
@@ -49,18 +49,35 @@ For desktop use, install `typfont.otf`, select **TypFont** in an application wit
 | `$mat(delim: "[", 1,2;3,4)$`, `$vec(delim: "\|", x,y)$` | Choose the opening fence first, using `"("`, `"["`, `"{"` or `"\|"` |
 | `$cases(x "if" x >= 0, -x "otherwise")$` | Piecewise expression with quoted text |
 | `$floor(x) + ceil(y)$`, `$abs(x)$`, `$norm(v)$` | Sized delimiters |
-| `$hat(x) + arrow(v)$`, `$overline(a+b)$` | Accents and bars |
+| `$ 2 x + 1 &= 5 \ x &= 2 $` | Two rows aligned at the equals signs |
+| `$ a + b \ c $` | Two centered rows |
+| `$hat(a+b) + tilde(x+y)$` | Wide accents on compound expressions |
+| `$arrow.l(x)$`, `$arrow.l.r(v)$`, `$dot.quad(z)$`, `$acute.double(a)$` | Directional arrows, four dots and double acute |
+| `$accent(x, harpoon)$`, `$accent(x, <-)$` | Explicit accent symbol |
+| `$underbrace(a+b+c, "sum")$`, `$overbrace(1 + dots.c + n, n)$` | Braces with optional text or math labels |
 | `$bb(R)$`, `$cal(A)$`, `$frak(g)$`, `$bold(x)$` | Math alphabets |
 | `*bold*`, `_italic_`, `` `code` `` | Single-line text styles |
 | `= Title`, `== Section`, `=== Subsection` | Headings at the start of a shaping run |
 
 The font recognizes 546 symbol names, operators and shorthands. Use spaces between variables, as in `$a b$`. Several letters together denote a name, such as `alpha` or `sin`. Quote words inside an equation. Use matching spaces at both dollar signs for display style, or leave both spaces out for inline math. See [symbol names](src/typst_symbols.py) and [recognized calls](src/frontend.py).
 
+### Aligning a derivation
+
+Use a single backslash followed by a space for each row break. Put `&` before the point to align. An omitted left side continues the previous step. Without alignment points the rows are centered.
+
+```typst
+$ 2 x + 1 &= 5 \ 2 x &= 4 \ x &= 2 $
+```
+
+Keep this on **one source line** in a normal text field. The font stacks the rows within that line. Increase the line height for tall equations. Up to eight columns can alternate right and left alignment, and the table takes two levels of the layout budget. Use alignment points only at the top level of an equation.
+
+In the playground you can also paste a single equation across physical lines. The editor shows the source above a preview that joins lines with spaces. The explicit backslash still determines the displayed rows. Copying keeps the original line breaks. The preview leaves multiple equations and strings containing line breaks alone.
+
 ## Limits
 
 - A formula must fit in a single shaping run. Line breaks, font fallback, syntax highlighting and some editors split text into separate runs. If your app separates Greek and Latin runs, use `alpha` instead of `α` in mixed text. Allow enough line height for tall expressions. Tested with HarfBuzz and Chromium. Safari, Office and native platform text controls may behave differently. A font cannot create a block or move surrounding lines.
 - The parser supports up to seven levels of layout groups. Each script and fraction argument uses a level, and a matrix uses three. Use parentheses for repeated powers. Up to three consecutive fraction slashes can be reduced at one level. Use small matrices with up to ten columns. Indexed roots accept one ASCII letter or a digit from 2 to 9. For `mat` and `vec`, put `delim:` first, with zero or one space after the colon.
-- Incomplete formulas and many unsupported inputs stay as source. This is a finite grammar, so some unsupported expressions can still display incorrectly. It does not evaluate Typst code, resolve user-defined names, import packages, implement general named arguments or lay out multiline equations.
+- Incomplete formulas and many unsupported inputs stay as source. This is a finite grammar, so some unsupported expressions can still display incorrectly. It does not evaluate Typst code, resolve user-defined names, import packages, implement general named arguments or align separate shaping runs.
 - The font uses Computer Modern metrics and TexFont's layout algorithms. Spacing, sizes and optical details can differ from Typst. Plain text and markup primarily support Latin characters. Selection and cursor behavior depend on the host application.
 - The underlying text is the accessible source. For published documents that need semantic math, page layout or precise Typst output, use the Typst compiler.
 
@@ -83,6 +100,7 @@ Without Make, run `uv run --frozen src/build.py` and `uv run --frozen tools/pack
 1. The build compiles Typst spellings and syntax into OpenType glyph substitutions. Each math token retains a temporary copy of its spelling so malformed expressions can revert to source.
 2. Contextual substitutions match nested groups, identify function arguments and mark operand boundaries. Scripts bind before fractions. A slash wraps its two operands as the numerator and denominator of a fraction.
 3. TexFont's layout machinery measures each box using invisible digits, then positions glyphs with cursive attachments. The text field itself never changes.
+4. Before writing the font, the generator tracks which glyphs can occur at each stage and drops unreachable substitutions. It retains marks that can block a match and follows contextual outputs until no new glyphs appear.
 
 The build workflow tests pushes and pull requests. On a repository with GitHub Pages enabled and **GitHub Actions** selected as the source, the main branch publishes the playground. The workflow then downloads every published file and compares its SHA-256 digest with the tested build. A version tag such as `v0.1.0` publishes the tested downloads as a GitHub release.
 

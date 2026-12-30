@@ -30,7 +30,9 @@ class AlignmentTests(unittest.TestCase):
         xs = [x for g, x, _ in glyphs if g == "g0_s3D"]
         self.assertEqual(len(xs), 4)
         self.assertLess(xs[0], xs[1])
-        self.assertEqual(xs[:2], xs[2:])
+        # The layout registers measure columns to 1/100 em (10 units).
+        for top, bottom in zip(xs[:2], xs[2:]):
+            self.assertAlmostEqual(top, bottom, delta=10)
 
     def test_centered(self):
         text = r"$ 123 \ 4 $"

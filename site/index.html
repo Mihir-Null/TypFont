@@ -40,6 +40,7 @@
         <div class="sheet">
           <div class="toolbar">
             <label for="formula">Live editor</label>
+            <span class="joined-label">Source + preview</span>
             <div class="toggle" role="radiogroup" aria-label="Editor font">
               <label><input type="radio" name="display" id="typeset" checked><span>Typeset</span></label>
               <label><input type="radio" name="display" id="source"><span>Source</span></label>
@@ -82,6 +83,9 @@
         <div><h3>Unicode input</h3><span aria-hidden="true">$α^2 + β^2 = γ^2$</span><code>$α^2 + β^2 = γ^2$</code></div>
         <div><h3>Square brackets</h3><span aria-hidden="true">$mat(delim: "[", 1,2;3,4)$</span><code>$mat(delim: "[", 1,2;3,4)$</code></div>
         <div><h3>Indexed roots</h3><span aria-hidden="true">$root(j, x)$</span><code>$root(j, x)$</code></div>
+        <div><h3>Aligned steps</h3><span aria-hidden="true">$ 2 x + 1 &amp;= 5 \ x &amp;= 2 $</span><code>$ 2 x + 1 &amp;= 5 \ x &amp;= 2 $</code></div>
+        <div><h3>Brace labels</h3><span aria-hidden="true">$underbrace(a+b+c, "sum")$</span><code>$underbrace(a+b+c, "sum")$</code></div>
+        <div><h3>Wide accents</h3><span aria-hidden="true">$hat(a+b) + tilde(x+y)$</span><code>$hat(a+b) + tilde(x+y)$</code></div>
       </div>
       <details id="symbols" hidden>
         <summary>Find a symbol</summary>
@@ -101,7 +105,8 @@
         <div>
           <h3>On your computer</h3>
           <p>Open <a download href="./typfont.otf">typfont.otf</a> and choose Install. In an app that supports OpenType shaping, select TypFont and type <code>$a/b$</code>. The closing dollar sign stacks the fraction.</p>
-          <p>Keep each formula on one line, leave ligatures enabled, and use generous line spacing for taller equations.</p>
+          <p>Keep the source on one line and leave ligatures enabled. To stack steps, type a backslash followed by a space. Put <code>&amp;</code> before each equals sign to line them up. Allow extra line height for tall equations.</p>
+          <p>The playground also previews a single equation pasted across multiple lines. Copy keeps the original line breaks.</p>
         </div>
         <div>
           <h3>On your website</h3>

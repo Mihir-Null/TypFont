@@ -87,7 +87,7 @@ def run(browser, url):
     assert editor.input_value() == "$a/b$"
     assert "TypFont" not in editor.evaluate("e => getComputedStyle(e).fontFamily")
     examples = page.locator(".samples > div").all()
-    assert len(examples) >= 9
+    assert len(examples) >= 12
     editor.fill("$x ∈ ℝ$")
     for sample in examples:
         sample.locator("button").click()
@@ -106,6 +106,27 @@ def run(browser, url):
     for link in page.locator("[download]").all():
         assert (Path("_site") / link.get_attribute("href")).is_file()
     check_finder(page)
+
+    # Pasted, physically multi-line input should render as a single
+    # shaped equation in the preview while copying the original lines.
+    block = "$\n  2 x + 1 &= 5 \\\n  x &= 2\n$"
+    original = r"$ 2 x + 1 &= 5 \ x &= 2 $"
+    editor.fill(block)
+    assert page.locator("#source").is_checked()
+    assert page.locator("#mirror").text_content() == original
+    assert page.locator(".joined-label").is_visible()
+    page.locator("#copy").click()
+    page.wait_for_function("document.querySelector('[role=status]').textContent === 'Source copied'")
+    assert page.evaluate("navigator.clipboard.readText()") == block
+    page.get_by_role("button", name="Try aligned steps").click()
+    assert editor.input_value() == original
+    assert page.locator("#typeset").is_checked()
+    assert page.locator(".joined-label").is_hidden()
+    page.locator("#restore").click()
+    assert editor.input_value() == block
+    for text in ('$"two\nlines"$', "$a$\n$b$"):
+        editor.fill(text)
+        assert page.locator("#mirror").text_content() == text
     assert not errors, errors
     context.close()
 
@@ -135,6 +156,8 @@ def run(browser, url):
         ("$α^2 + β^2 = γ^2$", "$alpha^2 + beta^2 = gamma^2$"),
         ("$x ∈ ℝ$", "$x in RR$"),
         ('$mat(delim: "(", 1,2;3,4)$', "$mat(1,2;3,4)$"),
+        (r"$ a &= 1 \ b &= 2 $", r"$ a&=1 \ b&=2 $"),
+        ("$hat(a+b)$", "$accent(a+b, hat)$"),
     ]
     widths = raw.evaluate("""pairs => {
         const probe = document.querySelector('.samples span');

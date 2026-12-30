@@ -1,0 +1,309 @@
+"""Compile a line-local subset of Typst math into OpenType substitutions.
+
+The only parser at runtime is the text shaper. Intermediate glyphs are marks.
+Each pass sees just the marks named in its rules, so e.g. a fraction can see
+a pair of operand boundaries while skipping the entire contents of a root.
+"""
+import string
+
+from typst_symbols import symbols
+
+
+# Each function supplies material before its first argument and after its
+# last one. A comma inside a binary call closes one group and opens the next.
+UNARY = {
+    "sqrt": "sqrt", "overline": "overline", "underline": "underline",
+    "overbrace": "overbrace", "underbrace": "underbrace",
+    "hat": "acc_hat", "tilde": "acc_tilde", "arrow": "acc_vec",
+    "dot": "acc_dot", "dot.double": "acc_ddot", "dot.triple": "acc_dddot",
+    "bar": "acc_bar", "caron": "acc_check", "breve": "acc_breve",
+    "acute": "acc_acute", "grave": "acc_grave", "circle": "acc_mathring",
+    "bold": "F_bf", "upright": "F_rm", "italic": "F_it", "bb": "F_bb",
+    "cal": "F_cal", "scr": "F_scr", "frak": "F_frak", "sans": "F_sf",
+    "mono": "F_tt", "op": "ar_operatorname",
+}
+BINARY = {"frac": "frac", "binom": "binom"}
+PAIRS = {"(": "()", "[": "[]", "{": "{}", "abs": "||", "norm": "‖‖",
+         "floor": "⌊⌋", "ceil": "⌈⌉"}
+TABLES = {"mat": ("c", "()"), "vec": ("c", "()"), "cases": ("l", "{ ")}
+START = {"ok_T", "ok_D"}
+END = "c0_d"
+BAD, IGNORE = "syntax_error", "skip"
+A, Z, P, Q = "atom_start", "atom_end", "paren_start", "paren_end"
+UP, DOWN, DIV = "up", "down", "divide"
+COMMA, SEMI, WALL = "comma", "semicolon", "boundary"
+EDGES = {A, Z, UP, DOWN, DIV, COMMA, SEMI}
+
+
+def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
+    """Keep a reversible spelling beside each token until syntax checks pass."""
+    mark = e.mark
+    dollar = cmap[36]
+    space = cmap[32]
+    opening, closing, padded, display, esc = [
+        mark("dollar_" + x) for x in ("open", "close", "padded", "display", "escape")
+    ]
+    e.ctx([([cmap[92]], {dollar: esc}, [])], base=True, tag="escaped dollar")
+    delim = mark("dollar")
+    e.simple({dollar: delim})
+    e.ctx([([opening], {delim: closing}, []), ([], {delim: opening}, [])],
+          see={closing}, tag="pair dollars")
+    e.ctx([([], {opening: display}, [space]), ([space], {closing: padded}, [])],
+          base=True, tag="display spaces")
+    # Do not replace a half-typed formula or treat "$5 and $6" as math.
+    e.ctx([([], {opening: "ok_T"}, [closing]), ([], {display: "ok_D"}, [padded])],
+          tag="complete formulas")
+    e.ctx([([START], {closing: END, padded: END}, [])],
+          see={opening, display, END}, tag="closing dollar")
+    e.simple(dict.fromkeys((opening, display, closing, padded, esc), dollar))
+
+    raw = {chr(cp): e.base(f"src_{cp:04X}") for cp in cmap if cp != 36}
+    lex = {cmap[ord(c)]: g for c, g in raw.items()}
+    e.ctx([([START | set(lex.values())], lex, [])], see={END}, base=True, tag="enter math")
+
+    # Quoted text is an opaque operand, including commas and slash signs.
+    quote = raw['"']
+    qo, qc = mark("quote_open"), mark("quote_close")
+    e.simple({quote: qo})
+    e.ctx([([qo], {qo: qc}, [])], see=START | {END, qc}, tag="pair quotes")
+    quoted = {raw[c]: mark("quoted_" + g) for c, g in alph["rm"].items() if c in raw}
+    e.ctx([([qo], quoted, [])], see={qc, END}, base=True, tag="quoted text")
+    e.ctx([([], {qo: [BAD, qo]}, [END])], see={qc}, tag="unclosed quote")
+
+    words = symbols(cmd_tok, alph)
+    for name, width in {"thin": ",", "med": "medspace", "thick": "thickspace",
+                        "quad": "quad", "wide": "qquad"}.items():
+        words[name] = "sp_" + cname(width)
+    calls = {name + "(": name for name in (*UNARY, *BINARY, *PAIRS, *TABLES) if len(name) > 1}
+    for index in "23456789nmkpdqrs":
+        calls["root(" + index + ","] = "root_" + index
+    spell = {g: c for c, g in raw.items() if g != quote}
+    ligatures = {}
+    for i, word in enumerate(sorted(set(words) | set(calls))):
+        assert len(word) > 1, word
+        key = tuple(raw[c] for c in word)
+        glyph = e.base(f"word_{i}")
+        ligatures[key] = glyph
+        spell[glyph] = word
+    e.liga(ligatures, "Typst names and shorthands")
+    # A matched prefix inside a longer identifier must not render by itself.
+    left = {g for g, w in spell.items() if w[-1].isalpha()}
+    right = {g for g, w in spell.items() if w[0].isalnum()}
+    e.ctx([([left], {g: [BAD, g] for g in right}, [])],
+          see=START | {END, qo, qc} | set(quoted.values()), base=True, tag="unknown identifier")
+
+    expansion, saved = {}, {}
+
+    def emit(glyph, spelling, *values):
+        backup = mark("save_" + glyph)
+        saved[backup] = [cmap[ord(ch)] for ch in spelling]
+        expansion[glyph] = [backup, *values]
+
+    emit(qo, '"', A)
+    emit(qc, '"', Z)
+    for c, n in alph["rm"].items():
+        if c in raw:
+            emit(quoted[raw[c]], c, "M_" + n if c != " " else "M_sp_" + cname(" "))
+
+    for g, w in spell.items():
+        if w in calls or w in ("(", "[", "{"):
+            name = calls.get(w, w)
+            emit(g, w, "group_open", mark("fn_" + name))
+        elif w in (")", "]", "}"):
+            emit(g, w, "group_close", mark("end_" + w))
+        elif w in ("^", "_", "/", ",", ";"):
+            emit(g, w, {"^": UP, "_": DOWN, "/": DIV, ",": COMMA, ";": SEMI}[w])
+        elif w in words:
+            emit(g, w, A, "M_" + words[w], Z)
+        elif w in string.digits:
+            emit(g, w, mark("number_start"), "M_n" + w, mark("number_end"))
+        elif w == " ":
+            emit(g, w, mark("gap"))
+        elif w in ("#", "\\", "&", "$", "`", "@"):
+            emit(g, w, BAD)
+        elif w == "'":
+            emit(g, w, "M_prime")
+        else:
+            atom = cmd_tok["sim"] if w == "~" else char_tok[cmap[ord(w)]]
+            emit(g, w, A, "M_" + atom, Z)
+    # Decimal points between digits belong to the number.
+    decimal = mark("decimal")
+    digits = {raw[c] for c in string.digits}
+    e.ctx([([digits], {raw["."]: decimal}, [digits])], base=True,
+          see=START | {END, qo, qc}, tag="decimal point")
+    emit(decimal, ".", "number_start", "M_s2E", "number_end")
+    # Bind a prefixed sign to a numeric script argument (x^-12).
+    signed = {}
+    for ch in "+-":
+        sign = mark("sign_" + ch)
+        signed[raw[ch]] = sign
+        emit(sign, ch, A, "M_" + char_tok[cmap[ord(ch)]], mark("signed"))
+    e.ctx([([{raw["^"], raw["_"]}], signed, [digits])], base=True, tag="signed script")
+    e.simple(expansion, "remember source")
+    # Neighbouring digits belong to one operand even in scripts and fractions.
+    cuts = {"gap", "group_open", "group_close", END} | START | EDGES
+    e.ctx([([], {"number_end": mark("more_digits")}, ["number_start"])],
+          see=cuts, tag="multi-digit numbers")
+    e.ctx([(["more_digits"], {"number_start": IGNORE}, [])], see=cuts)
+    e.ctx([(["signed"], {"number_start": IGNORE}, [])], see=cuts | {"number_end"})
+    e.simple({"number_start": A, "number_end": Z, "more_digits": IGNORE})
+    return saved
+
+
+def _depth(e, depth, opens, close, tag):
+    """Number group boundaries in one left-to-right walk, failing on overflow."""
+    rules = []
+    for d in range(depth + 1):
+        prev = START if d == 0 else set(opens[d].values())
+        if d < depth:
+            prev = prev | {close[d + 1]}
+        change = {g: opens[d + 1][g] if d < depth else BAD for g in opens[1]}
+        change["group_close"] = close[d] if d else BAD
+        if d:
+            change[END] = [BAD, END]
+        rules.append(([prev], change, []))
+    e.ctx(rules, see={END, BAD}, tag=tag)
+
+
+def _operands(e):
+    """Reduce one nesting level. Only A/Z and operator marks are visible here."""
+    mark = e.mark
+    starts, ends = {A, P}, {Z, Q}
+    scripts = {UP, DOWN}
+    ops = scripts | {DIV}
+    view = starts | ends | ops | {WALL, COMMA, SEMI}
+    # Invalid operators must not silently consume a neighbour.
+    # Repeated superscripts/subscripts require grouping in this subset.
+    e.ctx([([side, starts, ends], {side: BAD}, []) for side in scripts],
+          see=view, tag="ambiguous scripts")
+    e.ctx([([ends], {g: g for g in ops}, [starts]),
+           ([], dict.fromkeys(ops, BAD), [])], see=view, tag="operator operands")
+
+    # Parentheses around a script or a whole operand of / are grouping only.
+    # Preserve them in (x+y)^2/z, where the power applies to the group.
+    bare = mark("bare")
+    e.ctx([([scripts], {P: bare}, []), ([], {P: bare}, [Q, DIV]),
+           ([DIV], {P: P}, [Q, scripts]), ([DIV], {P: bare}, [])],
+          see=view, tag="strip grouping")
+    e.ctx([([bare], {Q: Z}, [])], see=view)
+    e.simple({bare: A, P: [A, "group_lr", "L_0028"], Q: ["R_0029", "group_close", Z]})
+
+    # Close scripts before looking for /, so x_i^2/y includes both attachments.
+    sub = mark("script_arg")
+    e.ctx([([scripts], {A: sub}, [])], see=view)
+    e.ctx([([sub], {Z: ["group_close", Z]}, [])], see=view)
+    e.ctx([([], {Z: IGNORE}, [scripts])], see=view)
+    e.simple({sub: "group_open", UP: "M_sup", DOWN: "M_sub"}, "scripts")
+
+    # Start with the leftmost slash in each chain. Re-expose the fraction as
+    # one atom for the next pass, making a/b/c equivalent to (a/b)/c.
+    head, tail = mark("numerator"), mark("denominator")
+    layers = {A, Z, DIV, WALL, COMMA, SEMI}
+    for _ in range(3):
+        e.ctx([([DIV], {A: A}, []), ([], {A: head}, [Z, DIV])], see=layers, tag="numerators")
+        e.ctx([([head, Z], {DIV: tail}, [])], see=layers)
+        e.ctx([([head], {Z: IGNORE}, []), ([tail], {A: IGNORE}, []), ([tail], {Z: ["group_close", Z]}, [])],
+              see=layers | {head}, tag="denominators")
+        e.simple({head: [A, "M_frac", "group_open"], tail: ["group_close", "group_open"]})
+    e.simple({DIV: BAD, A: IGNORE, Z: IGNORE, WALL: IGNORE}, "finished operands")
+
+
+def _groups(e, depth, kinds):
+    """Resolve calls and reduce from inner parentheses to outer expressions."""
+    mark = e.mark
+    levels = range(1, depth + 1)
+    opens = {d: {"group_open": mark(f"open_{d}")} for d in levels}
+    close = {d: mark(f"close_{d}") for d in levels}
+    _depth(e, depth, opens, close, "source depth")
+    # Label each operand boundary by the containing group. Group content at
+    # other levels then disappears from the mark filter during a reduction.
+    by_level = {d: {k: mark(f"level{d}_{k}") for k in sorted(EDGES)} for d in range(depth + 1)}
+    rules = []
+    for d, change in by_level.items():
+        prev = START if not d else set(opens[d].values())
+        if d < depth:
+            prev = prev | {close[d + 1]}
+        rules.append(([prev], change, []))
+    e.ctx(rules, see={END}, tag="scope")
+
+    begin, finish = {}, {}
+    for name, token in (UNARY | BINARY).items():
+        begin[name] = [A, "M_" + token, "group_open"]
+        finish[name] = ["group_close", Z]
+    for i in "23456789nmkpdqrs":
+        begin["root_" + i] = [A, f"M_ix{ord(i):02X}", "M_sqrt", "group_open"]
+        finish["root_" + i] = ["group_close", Z]
+    for name, (left, right) in PAIRS.items():
+        begin[name] = [A, "group_lr", "L_" + kinds[left]]
+        finish[name] = ["R_" + kinds[right], "group_close", Z]
+    begin["("], finish["("] = [P], [Q]
+    for name, (table, (left, right)) in TABLES.items():
+        begin[name] = [A, "group_lr", "L_" + kinds[left], "MK_" + table, "group_matrix", "group_open"]
+        finish[name] = ["group_close", "group_close", "R_" + kinds.get(right, "none"), "group_close", Z]
+
+    start = {name: "fn_" + name for name in begin}
+    # The lexer puts the function kind after its opening marker.
+    active = {name: mark("active_" + name) for name in begin}
+    done = {name: mark("done_" + name) for name in begin}
+    binary = {active[name] for name in BINARY}
+    matched = mark("argument_separator")
+    col, row = mark("column"), mark("row")
+    for d in reversed(range(depth + 1)):
+        e.simple({v: k for k, v in by_level[d].items()}, "activate scope")
+        if d:
+            op, cl = opens[d]["group_open"], close[d]
+            e.ctx([([op], {start[k]: active[k] for k in begin}, [])],
+                  see=set(close.values()) | {v["group_open"] for v in opens.values()} | START | {END},
+                  tag="activate call")
+            e.ctx([([active[k]], {cl: done[k]}, []) for k in begin], tag="match call")
+            e.ctx([([done[k]], {"end_" + PAIRS[k][1] if k in ("[", "{") else "end_)": IGNORE}, [])
+                   for k in begin] + [([set(done.values())], {"end_" + c: BAD for c in ")]}"}, [])],
+                  see=set(close.values()), tag="delimiter type")
+            e.ctx([([binary], {COMMA: matched}, []),
+                   ([active["mat"]], {COMMA: col, SEMI: row}, []),
+                   ([{active["vec"], active["cases"]}], {COMMA: row}, [])],
+                  see=set(active.values()) | set(done.values()) | {matched}, tag="arguments")
+            e.ctx([([binary], {done[k]: BAD for k in BINARY}, []),
+                   ([matched], {COMMA: BAD}, [])],
+                  see=set(active.values()) | set(done.values()), tag="binary arity")
+            # The empty space between two calls is fine. Inside a call, each
+            # argument must have content between its opening and closing edges.
+            sep = {matched, col, row}
+            e.ctx([([set(active.values()) | sep],
+                    {g: [BAD, g] for g in set(done.values()) | sep}, [])],
+                  see=EDGES | {P, Q}, tag="empty argument")
+            e.simple({op: WALL, **{g: [g, WALL] for g in done.values()},
+                      **{g: [g, WALL] for g in (matched, col, row)}}, "scope walls")
+        else:
+            e.ctx([([START], {END: [BAD, END]}, [])], see=EDGES | {P, Q}, tag="empty equation")
+            e.simple({g: [g, WALL] for g in START | {END}})
+        e.simple({COMMA: [WALL, "M_s2C", WALL], SEMI: [WALL, "M_s3B", WALL]})
+        _operands(e)
+        if d:
+            e.simple({**{active[k]: begin[k] for k in begin},
+                      **{done[k]: finish[k] for k in begin},
+                      matched: ["group_close", "group_open"],
+                      col: ["group_close", "AMPv", "group_open"],
+                      row: ["group_close", "CRv", "group_open"]}, "emit call")
+
+
+def install(e, cmap, char_tok, cmd_tok, alph, kinds, depth, cname):
+    mark = e.mark
+    mark(BAD, IGNORE, P, Q, WALL, "group_open", "group_close", "group_lr", "group_matrix", *sorted(EDGES))
+    saved = _lex(e, cmap, char_tok, cmd_tok, alph, cname)
+    _groups(e, depth, kinds)
+    # Number the *layout* groups, including implicit groups for scripts, the
+    # two halves of fractions and individual matrix cells.
+    opens = {d: {"group_open": f"vo_{d}_g", "group_lr": f"vo_{d}_l",
+                 "group_matrix": f"vo_{d}_m"} for d in range(1, depth + 1)}
+    close = {d: f"vc_{d}" for d in opens}
+    _depth(e, depth, opens, close, "layout depth")
+
+    # A single error invalidates the whole formula. Drop layout markers and
+    # restore the original glyphs, including every typed space and delimiter.
+    fail = mark("restore")
+    e.ctx([([], dict.fromkeys(START, fail), [BAD])], see={END}, tag="fallback")
+    discard = {g: [] for g, kind in e.kind.items() if kind == 3 and g not in START | {END, fail}}
+    e.ctx([([fail], {**discard, **saved}, [])], see=START | {END}, tag="restore source")
+    e.ctx([([fail], {END: cmap[36]}, [])], see=START, tag="restore closing dollar")
+    e.simple({fail: cmap[36], **{g: [] for g in saved}}, "drop backups")

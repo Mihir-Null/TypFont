@@ -1776,17 +1776,22 @@ def main(out="dist/typfont"):
     # 14: contextual lookups skip ids 32512-32767. Heading letters go there, as
     # no contextual rule replaces them.
     quiet = [g for g in e.order if g.startswith(("h0_", "h1_"))][:256]
-    # HarfBuzz uses a compact set digest to skip irrelevant lookups.
-    # Keep the common text inputs and their temporary markup forms in
-    # one 512-glyph block. Reserve the corresponding block 32768 IDs
-    # away for spelling backups, which only a few lookups inspect.
-    common = [g for prefix in ("t", "txt") for cp in TEXT[:255]
-              if (g := f"{prefix}_{cp:04X}") in e.kind]
-    backups = [g for g in e.order if g.startswith("save_")][:512]
-    parked = {".notdef", *common, *quiet, *backups}
-    rest = [g for g in e.order if g not in parked]
-    e.order = [".notdef", *common, *sorted(rest, key=e.kind.get)]
-    e.order[32512:32512] = quiet + backups
+    # HarfBuzz 15's lookup digest checks (glyph_id >> 6) & 63, among
+    # other masks (harfbuzz/src/hb-set-digest.hh). That key repeats every
+    # 4096 IDs. Group ASCII and its markup forms into three buckets and
+    # give the same buckets elsewhere to temporary source backups. This
+    # lets ordinary text skip most of the math program. Shaping correctness
+    # does not depend on any particular digest implementation.
+    ascii_text = [g for prefix in ("t", "txt") for cp in range(32, 127)
+                  if (g := f"{prefix}_{cp:04X}") in e.kind]
+    backups = [g for g in e.order if g.startswith(("save_", "quoted_"))]
+    slots = (i for i in range(1, len(e.order)) if i % 4096 < 192)
+    fixed = dict(zip(slots, ascii_text + backups))
+    fixed.update(enumerate(quiet, 32512))
+    parked = set(fixed.values())
+    rest = iter(sorted((g for g in e.order if g not in parked),
+                       key=lambda g: (g != ".notdef", e.kind[g] == 3)))
+    e.order = [fixed[i] if i in fixed else next(rest) for i in range(len(e.order))]
     assert len(quiet) == 256 and len(e.order) < 65535
     # CFF glyph names must be portable even for non-ASCII input.
     for name in e.order:

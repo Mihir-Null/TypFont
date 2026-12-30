@@ -95,6 +95,12 @@ make serve        # http://127.0.0.1:8792/
 
 Without Make, run `uv run --frozen src/build.py` and `uv run --frozen tools/package.py` from the repository root. For browser tests, install Chromium with `uv run --frozen playwright install chromium` or set `CHROMIUM` to an existing executable. Run `make check` to test the playground and generate `dist/comparison.png` with side-by-side TypFont and Typst renders. For individual glyph positions, run `uv run tests/shape.py '$a/b$'`.
 
+### Measuring shaping performance
+
+Extract [v0.2.0](https://github.com/Mihir-Null/TypFont/releases/tag/v0.2.0) into a separate directory, then run `uv run --frozen tests/benchmark.py /path/to/baseline` after `make build`. Both directories should contain `typfont.otf` and `typfont.woff2`. The benchmark checks that the two fonts produce the same glyphs and positions for seven shared examples. It then alternates between the fonts on the same machine and reports median HarfBuzz shaping time per example. Timings exclude loading the font and drawing the glyphs.
+
+Main-branch [builds](https://github.com/Mihir-Null/TypFont/actions/workflows/build.yml) publish the size and timing table in the workflow summary. Treat small timing differences as estimates. Host load and HarfBuzz versions can affect the results.
+
 ## How the font works
 
 1. The build compiles Typst spellings and syntax into OpenType glyph substitutions. Each math token retains a temporary copy of its spelling so malformed expressions can revert to source.

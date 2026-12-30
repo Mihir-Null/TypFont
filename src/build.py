@@ -1776,9 +1776,17 @@ def main(out="dist/typfont"):
     # 14: contextual lookups skip ids 32512-32767. Heading letters go there, as
     # no contextual rule replaces them.
     quiet = [g for g in e.order if g.startswith(("h0_", "h1_"))][:256]
-    parked = set(quiet)
-    e.order = [g for g in sorted(e.order, key=lambda g: (g != ".notdef", e.kind[g] == 3)) if g not in parked]
-    e.order[32512:32512] = quiet
+    # HarfBuzz uses a compact set digest to skip irrelevant lookups.
+    # Keep the common text inputs and their temporary markup forms in
+    # one 512-glyph block. Reserve the corresponding block 32768 IDs
+    # away for spelling backups, which only a few lookups inspect.
+    common = [g for prefix in ("t", "txt") for cp in TEXT[:255]
+              if (g := f"{prefix}_{cp:04X}") in e.kind]
+    backups = [g for g in e.order if g.startswith("save_")][:512]
+    parked = {".notdef", *common, *quiet, *backups}
+    rest = [g for g in e.order if g not in parked]
+    e.order = [".notdef", *common, *sorted(rest, key=e.kind.get)]
+    e.order[32512:32512] = quiet + backups
     assert len(quiet) == 256 and len(e.order) < 65535
     # CFF glyph names must be portable even for non-ASCII input.
     for name in e.order:

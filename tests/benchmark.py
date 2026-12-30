@@ -18,6 +18,16 @@ CASES = {
 }
 
 
+def layout(font, text):
+    """Compare glyph names and positions independently of glyph ordering."""
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf)
+    return [(font.glyph_to_string(i.codepoint), p.x_advance, p.y_advance, p.x_offset, p.y_offset)
+            for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
+
+
 def measure(font, text, count):
     start = perf_counter_ns()
     for _ in range(count):
@@ -46,6 +56,8 @@ def main():
         report(f"{suffix.upper()} (KiB)", *((d / f"typfont.{suffix}").stat().st_size / 1024 for d in dirs))
     totals = [0, 0]
     for name, text in CASES.items():
+        if layout(fonts[0], text) != layout(fonts[1], text):
+            raise ValueError(f"Unexpected layout change in {name}: {text}")
         samples = [[], []]
         for font in fonts:
             measure(font, text, 5)

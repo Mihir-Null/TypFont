@@ -33,7 +33,7 @@ jobs:
           uv run --frozen tests/benchmark.py "$RUNNER_TEMP/baseline" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run --frozen playwright install --with-deps chromium
       - run: make -k browser compare
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: typfont
           path: |
@@ -53,7 +53,7 @@ jobs:
             sha256sum -- *
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.has_pages
         with:
           path: _site
@@ -71,7 +71,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
       - name: Verify published files against the tested build
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
@@ -109,7 +109,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: typfont
       - name: Publish tested fonts, playground, and comparison

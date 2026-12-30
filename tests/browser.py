@@ -129,19 +129,32 @@ def run(browser, url):
       return ['$a/b$', '$a/b'].map(s => ctx.measureText(s).width);
     }""")
     assert 10 < width < 0.6 * plain, (width, plain)
-    # Check that the browser can also shape a Greek run, a set membership
-    # expression and a matrix with a quoted fence in the actual web font.
-    for literal, equivalent in [
+    # Canvas measureText can shape each word separately. Multi-word
+    # equations need the same DOM shaping context as the actual examples.
+    pairs = [
         ("$α^2 + β^2 = γ^2$", "$alpha^2 + beta^2 = gamma^2$"),
         ("$x ∈ ℝ$", "$x in RR$"),
         ('$mat(delim: "(", 1,2;3,4)$', "$mat(1,2;3,4)$"),
-    ]:
-        a, b = raw.evaluate("""pair => {
-            const ctx = document.createElement('canvas').getContext('2d');
-            ctx.font = '40px TypFont';
-            return pair.map(s => ctx.measureText(s).width);
-        }""", [literal, equivalent])
-        assert abs(a - b) < 1, (literal, a, b)
+    ]
+    widths = raw.evaluate("""pairs => {
+        const probe = document.querySelector('.samples span');
+        probe.style.width = 'max-content';
+        return pairs.map(pair => pair.map(value => {
+            probe.textContent = value;
+            return probe.getBoundingClientRect().width;
+        }));
+    }""", pairs)
+    for (a, b), pair in zip(widths, pairs):
+        assert a > 0 and abs(a - b) < 1, (pair, widths)
+    # Confirm pixel-for-pixel parity in the editable field as well.
+    field = raw.locator("#formula")
+    for pair in pairs:
+        snapshots = []
+        for value in pair:
+            field.fill(value)
+            field.blur()
+            snapshots.append(field.screenshot())
+        assert snapshots[0] == snapshots[1], pair
     raw.close()
 
     # A failed font request must leave a usable source editor.

@@ -22,8 +22,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: uv sync --frozen
+      - run: make test
       - run: uv run --frozen playwright install --with-deps chromium
-      - run: make check
+      - run: make browser compare
       - uses: actions/upload-artifact@v4
         with:
           name: typfont

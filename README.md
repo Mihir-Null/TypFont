@@ -6,13 +6,15 @@ TypFont is an experimental OpenType font for a subset of [Typst math](https://ty
 
 **Based on [TexFont](https://github.com/theblazehen/texfont) by Jasmin Le Roux (theblazehen).** Its [original LaTeX demo](https://theblazehen.github.io/texfont/) inspired this project and its layout engine powers TypFont.
 
-[Try the live playground](https://mihir-null.github.io/TypFont/) · [Download fonts and licenses](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont.zip) · [Download the offline playground](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont-demo.zip) · [Compare with Typst](https://github.com/Mihir-Null/TypFont/releases/latest/download/comparison.png)
+[Try the live playground](https://mihir-null.github.io/TypFont/) · [Download fonts and licenses](https://mihir-null.github.io/TypFont/typfont.zip) · [Download the offline playground](https://mihir-null.github.io/TypFont/typfont-demo.zip) · [Compare with Typst](https://mihir-null.github.io/TypFont/comparison.png)
+
+These links follow the latest tested Pages build. For a pinned version, see [tagged releases](https://github.com/Mihir-Null/TypFont/releases).
 
 ![TypFont rendering the quadratic formula above the original Typst source](docs/editor.png)
 
 ## Try it
 
-Open the [playground](https://mihir-null.github.io/TypFont/) or extract the offline ZIP and open `index.html`. Click an example to load it into the editable text box. Switch to **Source** to see the same text in a plain font.
+Open the [playground](https://mihir-null.github.io/TypFont/) or extract the offline ZIP and open `index.html`. Click an example to try it. Open **Find a symbol** to search by name, shorthand or character. Try pasting `→` or `ℝ` and pick a spelling to see it in the editor. **Restore draft** brings back your last edit after browsing examples or resetting. The draft lives in this tab until you reload or close it. Switch to **Source** to see the same text in a plain font.
 
 For desktop use, install `typfont.otf`, select **TypFont** in an application with OpenType shaping, and type the dollar signs too. For a website, put `typfont.woff2` next to your stylesheet and apply it to the field.
 
@@ -37,11 +39,14 @@ For desktop use, install `typfont.otf`, select **TypFont** in an application wit
 | `$x_i^2$`, `$x^(n+1)$`, `$x^-12$` | Subscripts and superscripts |
 | `$(a+b)/sqrt(c)$`, `$frac(a+b, sqrt(c))$` | The same stacked fraction |
 | `$((x+1))/y$` | A fraction that keeps parentheses around the numerator |
-| `$root(3, x)$`, `$binom(n,k)$` | Indexed root and binomial coefficient |
+| `$root(3, x)$`, `$root(j, x)$`, `$binom(n,k)$` | Indexed root and binomial coefficient |
 | `$alpha + beta != gamma$`, `$x in RR => x^2 >= 0$` | Named symbols and arrow shorthands |
+| `$α^2 + β^2 = γ^2$`, `$x ∈ ℝ$`, `$a±b$` | Direct Unicode equivalents |
+| `$display(sum_(i=1)^n i)$`, `$script(x)$` | Local style with `display`, `inline`, `script` or `sscript` |
 | `$ sum_(i=1)^n i = (n (n+1))/2 $` | Display-size summation with limits above and below |
 | `$ integral_0^1 x^2 dif x = 1/3 $` | Integral with scripts |
 | `$mat(1,2;3,4)$`, `$vec(x,y,z)$` | Matrix or column vector |
+| `$mat(delim: "[", 1,2;3,4)$`, `$vec(delim: "\|", x,y)$` | Choose the opening fence first, using `"("`, `"["`, `"{"` or `"\|"` |
 | `$cases(x "if" x >= 0, -x "otherwise")$` | Piecewise expression with quoted text |
 | `$floor(x) + ceil(y)$`, `$abs(x)$`, `$norm(v)$` | Sized delimiters |
 | `$hat(x) + arrow(v)$`, `$overline(a+b)$` | Accents and bars |
@@ -53,9 +58,9 @@ The font recognizes 546 symbol names, operators and shorthands. Use spaces betwe
 
 ## Limits
 
-- A formula must fit in a single shaping run. Line breaks, font fallback, syntax highlighting and some editors split text into separate runs. Allow enough line height for tall expressions. Tested with HarfBuzz and Chromium. Safari, Office and native platform text controls may behave differently. A font cannot create a block or move surrounding lines.
-- The parser supports up to seven levels of layout groups. Each script and fraction argument uses a level, and a matrix uses three. Use parentheses for repeated powers. Up to three consecutive fraction slashes can be reduced at one level. Use small matrices with up to ten columns. Indexed roots accept a single digit from 2 to 9 or one of `n m k p d q r s` immediately after `root(`.
-- Incomplete formulas and many unsupported inputs stay as source. This is a finite grammar, so some unsupported expressions can still display incorrectly. It does not evaluate Typst code, resolve user-defined names, import packages, implement named function arguments or lay out multiline equations.
+- A formula must fit in a single shaping run. Line breaks, font fallback, syntax highlighting and some editors split text into separate runs. If your app separates Greek and Latin runs, use `alpha` instead of `α` in mixed text. Allow enough line height for tall expressions. Tested with HarfBuzz and Chromium. Safari, Office and native platform text controls may behave differently. A font cannot create a block or move surrounding lines.
+- The parser supports up to seven levels of layout groups. Each script and fraction argument uses a level, and a matrix uses three. Use parentheses for repeated powers. Up to three consecutive fraction slashes can be reduced at one level. Use small matrices with up to ten columns. Indexed roots accept one ASCII letter or a digit from 2 to 9. For `mat` and `vec`, put `delim:` first, with zero or one space after the colon.
+- Incomplete formulas and many unsupported inputs stay as source. This is a finite grammar, so some unsupported expressions can still display incorrectly. It does not evaluate Typst code, resolve user-defined names, import packages, implement general named arguments or lay out multiline equations.
 - The font uses Computer Modern metrics and TexFont's layout algorithms. Spacing, sizes and optical details can differ from Typst. Plain text and markup primarily support Latin characters. Selection and cursor behavior depend on the host application.
 - The underlying text is the accessible source. For published documents that need semantic math, page layout or precise Typst output, use the Typst compiler.
 
@@ -79,7 +84,7 @@ Without Make, run `uv run --frozen src/build.py` and `uv run --frozen tools/pack
 2. Contextual substitutions match nested groups, identify function arguments and mark operand boundaries. Scripts bind before fractions. A slash wraps its two operands as the numerator and denominator of a fraction.
 3. TexFont's layout machinery measures each box using invisible digits, then positions glyphs with cursive attachments. The text field itself never changes.
 
-The build workflow tests pushes and pull requests. On a repository with GitHub Pages enabled and **GitHub Actions** selected as the source, the main branch publishes the playground. A version tag such as `v0.1.0` publishes the tested downloads as a GitHub release.
+The build workflow tests pushes and pull requests. On a repository with GitHub Pages enabled and **GitHub Actions** selected as the source, the main branch publishes the playground. The workflow then downloads every published file and compares its SHA-256 digest with the tested build. A version tag such as `v0.1.0` publishes the tested downloads as a GitHub release.
 
 ## Credits and licenses
 

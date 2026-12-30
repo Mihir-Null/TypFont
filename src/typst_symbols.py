@@ -11,6 +11,8 @@ from unicodedata import decomposition
 from symbols import ASCII, BIGOPS, SYMBOLS
 
 
+BB_HOLES = dict(zip("CHNPQRZ", "ℂℍℕℙℚℝℤ"))
+
 # Keys are the characters in the math font. In particular, the Greek forms are
 # mathematical italic characters. Typst's epsilon and phi are TeX's *var* forms.
 # Dotted aliases are explicit so an unknown modifier can't silently disappear.
@@ -140,6 +142,24 @@ def symbols(cmd_tok, alph):
     return result
 
 
+def _upright(ch):
+    # Remove the italic font variant only. Full compatibility normalization
+    # would conflate e.g. epsilon and epsilon.alt.
+    if 0x1D6FC <= ord(ch) <= 0x1D71B:
+        _, base = decomposition(ch).split()
+        return chr(int(base, 16))
+    return ch
+
+
+def symbol_index():
+    """Search by any spelling, glyph, or upright Greek character."""
+    index = {name: ch + _upright(ch) + " " + group
+             for ch, group in _NAMES.items() for name in group.split()}
+    index.update({c * 2: BB_HOLES.get(c, chr(0x1D538 + i)) for i, c in enumerate(ascii_uppercase)})
+    index.update(dict.fromkeys([*_OPERATORS, "mod", "dif", "Dif"], ""))
+    return index
+
+
 def direct_symbols(cmd_tok, alph):
     """Use the same atom, including its spacing class, for pasted symbols."""
     names = symbols(cmd_tok, alph)
@@ -149,9 +169,5 @@ def direct_symbols(cmd_tok, alph):
             continue
         atom = names[aliases.split()[0]]
         direct[ch] = atom
-        if 0x1D6FC <= ord(ch) <= 0x1D71B:
-            # Remove the italic font variant only. Full compatibility
-            # normalization would conflate e.g. epsilon and epsilon.alt.
-            _, base = decomposition(ch).split()
-            direct[chr(int(base, 16))] = atom
+        direct[_upright(ch)] = atom
     return direct

@@ -5,6 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 from threading import Thread
 from zipfile import ZipFile
 
@@ -22,6 +23,20 @@ def check_downloads():
         assert archive.testzip() is None
         assert b64encode(archive.read("typfont.woff2")) in archive.read("style.css")
         assert archive.read("typfont.zip") == Path("dist/typfont.zip").read_bytes()
+
+
+def check_finder(page):
+    page.get_by_text("Find a symbol", exact=True).click()
+    page.get_by_role("button", name="Show more").click()
+    assert page.locator("#results button").count() == 32
+    search = page.get_by_role("searchbox")
+    for query, name in [("ℝ", "RR"), ("α", "alpha"), ("→", "->"), ("<=>", "<=>")]:
+        search.fill(query)
+        page.locator("#results").get_by_role("button", name=name, exact=True).click()
+        assert page.locator("#formula").input_value() == f"${name}$"
+    search.fill("unknown symbol")
+    assert page.locator("#results button").count() == 0
+    assert page.locator("#more").is_hidden()
 
 
 def run(browser, url):
@@ -72,7 +87,8 @@ def run(browser, url):
     assert editor.input_value() == "$a/b$"
     assert "TypFont" not in editor.evaluate("e => getComputedStyle(e).fontFamily")
     examples = page.locator(".samples > div").all()
-    assert len(examples) >= 6
+    assert len(examples) >= 9
+    editor.fill("$x ∈ ℝ$")
     for sample in examples:
         sample.locator("button").click()
         value = sample.locator("code").inner_text()
@@ -83,10 +99,25 @@ def run(browser, url):
     assert page.evaluate("navigator.clipboard.readText()") == editor.input_value()
     page.locator("#reset").click()
     assert editor.input_value() == default
+    page.get_by_role("button", name="Restore draft").click()
+    assert editor.input_value() == "$x ∈ ℝ$"
+    assert page.locator("#source").is_checked()
+    assert page.locator("#restore").is_hidden()
     for link in page.locator("[download]").all():
         assert (Path("_site") / link.get_attribute("href")).is_file()
+    check_finder(page)
     assert not errors, errors
     context.close()
+
+    # Run the same finder and embedded font without an HTTP server.
+    with TemporaryDirectory() as folder, ZipFile("dist/typfont-demo.zip") as archive:
+        archive.extractall(folder)
+        local = browser.new_page()
+        local.goto((Path(folder) / "index.html").as_uri())
+        local.evaluate("document.fonts.ready")
+        assert local.evaluate("document.fonts.check('32px TypFont')")
+        check_finder(local)
+        local.close()
 
     # In a no-script page, verify real shaping rather than mere font loading.
     raw = browser.new_page(java_script_enabled=False)
@@ -98,7 +129,32 @@ def run(browser, url):
       return ['$a/b$', '$a/b'].map(s => ctx.measureText(s).width);
     }""")
     assert 10 < width < 0.6 * plain, (width, plain)
+    # Check that the browser can also shape a Greek run, a set membership
+    # expression and a matrix with a quoted fence in the actual web font.
+    for literal, equivalent in [
+        ("$α^2 + β^2 = γ^2$", "$alpha^2 + beta^2 = gamma^2$"),
+        ("$x ∈ ℝ$", "$x in RR$"),
+        ('$mat(delim: "(", 1,2;3,4)$', "$mat(1,2;3,4)$"),
+    ]:
+        a, b = raw.evaluate("""pair => {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.font = '40px TypFont';
+            return pair.map(s => ctx.measureText(s).width);
+        }""", [literal, equivalent])
+        assert abs(a - b) < 1, (literal, a, b)
     raw.close()
+
+    # A failed font request must leave a usable source editor.
+    blocked = browser.new_page()
+    blocked.route("**/typfont.woff2", lambda route: route.abort())
+    blocked.goto(url)
+    blocked.locator("#font-error").wait_for(state="visible", timeout=5000)
+    assert blocked.locator("#source").is_checked()
+    assert blocked.locator("#typeset").is_disabled()
+    blocked.get_by_role("button", name="Try scripts").click()
+    assert blocked.locator("#formula").input_value() == "$x_i^2$"
+    assert blocked.locator("#source").is_checked()
+    blocked.close()
 
 
 if __name__ == "__main__":

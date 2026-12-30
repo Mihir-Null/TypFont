@@ -7,12 +7,20 @@ import unittest
 from shape import names
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from typst_symbols import _NAMES, _OPERATORS
+from typst_symbols import _NAMES, _OPERATORS, symbol_index
 
 
 class SymbolTests(unittest.TestCase):
+    def test_pasted_symbols(self):
+        for ch, aliases in _NAMES.items():
+            if not ch.isascii():
+                with self.subTest(symbol=ch):
+                    self.assertEqual(names(f"${ch}$"), names(f"${aliases.split()[0]}$"))
+
     def test_dictionary(self):
         identifiers = [*_OPERATORS, "mod", "dif", "Dif", *(c * 2 for c in ascii_uppercase)]
+        words = set(identifiers) | {word for group in _NAMES.values() for word in group.split()}
+        self.assertEqual(words, set(symbol_index()))
         for group in [*_NAMES.values(), *identifiers]:
             expected = None
             for word in group.split():

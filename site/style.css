@@ -200,8 +200,14 @@ textarea {
 }
 .tip { color: var(--muted); margin-top: 12px; gap: 24px; font-size: 14px; }
 .tip code { font-weight: 600; }
-#reset { color: var(--accent); }
-#reset:hover { text-decoration: underline; }
+.actions { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: end; gap: 3px 14px; max-width: 45%; }
+.actions button { color: var(--accent); white-space: nowrap; }
+.actions button:hover { text-decoration: underline; }
+#font-error { margin-top: 14px; font-size: 14px; color: #913b0d; }
+#typeset:disabled + span { cursor: default; opacity: .6; }
+body:has(#typeset:disabled) :is(.samples span, #mirror) { display: none; }
+body:has(#typeset:disabled) .samples code { margin-top: 16px; }
+body:has(#typeset:disabled) .readout { justify-content: end; }
 
 h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04em; }
 .heading { align-items: baseline; margin-bottom: 24px; }
@@ -226,6 +232,11 @@ h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04
   overflow-x: auto;
 }
 .samples code {
+  /* Leave the spelling selectable above the example's full-card button. */
+  position: relative;
+  z-index: 1;
+  cursor: text;
+  user-select: all;
   display: block;
   text-align: center;
   overflow-wrap: anywhere;
@@ -242,6 +253,39 @@ h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04
 .samples button:focus-visible { outline-offset: -3px; }
 .samples div:has(button:is(:hover, :focus-visible)) { background: #f1f6ff; color: var(--accent); }
 .samples button:hover { color: var(--accent); }
+
+#symbols { margin-top: 20px; }
+#symbols summary, #more { color: var(--accent); font-weight: 600; cursor: pointer; }
+.finder { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.finder input {
+  padding: 10px 14px;
+  width: min(100%, 25rem);
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+}
+#matches { color: var(--muted); font-size: 14px; }
+#results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 244px), 1fr));
+  gap: 8px;
+  margin-block: 16px;
+}
+#results button {
+  display: flex;
+  align-items: center;
+  background: white;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding: 10px 12px;
+  text-align: left;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+#results button:hover { border-color: var(--accent); }
+#results span { min-width: 40px; text-align: center; font: 23px/1.7 TypFont, serif; }
+body:has(#typeset:disabled) #results span { display: none; }
 #install, .about { margin-block: 70px; }
 .usage, .about {
   display: grid;
@@ -271,6 +315,11 @@ footer {
   gap: 14px;
 }
 footer a + a { margin-left: 16px; }
+
+@media (forced-colors: active) {
+  .paper:focus-within, .toggle input:checked + span { outline: 2px solid Highlight; }
+  .toggle input:focus-visible + span { outline: 2px dashed ButtonText; outline-offset: 3px; }
+}
 
 @media (max-width: 900px) {
   .wrap { width: min(91%, 680px); }

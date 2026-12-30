@@ -56,9 +56,13 @@
             <span role="status"></span>
           </div>
         </div>
+        <p id="font-error" role="alert" hidden>TypFont couldn’t load. You can still edit and copy the source. Reload the page to retry.</p>
         <div class="tip">
           <span id="hint">Type math between <code>$</code> signs or try <code>*bold*</code>.</span>
-          <button id="reset" type="button" hidden>Reset</button>
+          <div class="actions">
+            <button id="restore" type="button" hidden>Restore draft</button>
+            <button id="reset" type="button" hidden>Reset</button>
+          </div>
         </div>
       </div>
     </section>
@@ -75,7 +79,20 @@
         <div><h3>Summation</h3><span aria-hidden="true">$ sum_(i=1)^n i = (n (n+1))/2 $</span><code>$ sum_(i=1)^n i = (n (n+1))/2 $</code></div>
         <div><h3>Matrices</h3><span aria-hidden="true">$mat(1,2;3,4)$</span><code>$mat(1,2;3,4)$</code></div>
         <div><h3>Text styles</h3><span aria-hidden="true">*bold* and _italic_</span><code>*bold* and _italic_</code></div>
+        <div><h3>Unicode input</h3><span aria-hidden="true">$α^2 + β^2 = γ^2$</span><code>$α^2 + β^2 = γ^2$</code></div>
+        <div><h3>Square brackets</h3><span aria-hidden="true">$mat(delim: "[", 1,2;3,4)$</span><code>$mat(delim: "[", 1,2;3,4)$</code></div>
+        <div><h3>Indexed roots</h3><span aria-hidden="true">$root(j, x)$</span><code>$root(j, x)$</code></div>
       </div>
+      <details id="symbols" hidden>
+        <summary>Find a symbol</summary>
+        <div class="finder">
+          <input type="search" aria-label="Search by name or symbol" placeholder="Try alpha, → or ℝ" autocomplete="off" spellcheck="false">
+          <span id="matches" aria-live="polite"></span>
+        </div>
+        <div id="results"></div>
+        <button type="button" id="more" hidden>Show more</button>
+      </details>
+      <script type="application/json" id="symbol-index"><!-- symbol index --></script>
     </section>
 
     <section id="install">
@@ -104,7 +121,7 @@ textarea {
     <section class="about">
       <h2>How it works</h2>
       <div>
-        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. You can switch fonts to see the source, and the math works even with JavaScript turned off.</p>
+        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. Screen readers receive the Typst source. You can switch fonts to see the source, and the math works even with JavaScript turned off.</p>
         <p>The font recognizes <a href="https://github.com/Mihir-Null/TypFont#readme">a subset of Typst math and text markup</a>. It cannot run Typst code, import packages, or lay out a document. Results depend on how your app shapes text.</p>
       </div>
     </section>

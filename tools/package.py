@@ -1,8 +1,14 @@
 """Assemble the downloads and a portable playground with only local assets."""
 from base64 import b64encode
+import json
 from pathlib import Path
 import shutil
+import sys
 from zipfile import ZipFile, ZIP_DEFLATED
+
+sys.path.insert(0, str(Path("src").resolve()))
+from typst_symbols import symbol_index
+
 
 out = Path("dist")
 site = Path("_site")
@@ -32,7 +38,11 @@ with ZipFile(out / "typfont-demo.zip", "w", ZIP_DEFLATED) as archive:
             css = path.read_text().replace("./typfont.woff2", "data:font/woff2;base64," + encoded)
             archive.writestr(path.name, css)
         elif path.name == "index.html":
-            html = path.read_text()
+            # Inline data works over file: URLs too. Escape HTML tag openers
+            # in shorthands such as <=> inside the JSON script element.
+            index = json.dumps(symbol_index(), ensure_ascii=False).replace("<", r"\u003c")
+            html = path.read_text().replace("<!-- symbol index -->", index)
+            (site / path.name).write_text(html)
             archive.writestr(path.name, "".join(line for line in html.splitlines(True) if 'rel="preload"' not in line))
         else:
             archive.write(path, path.name)

@@ -22,7 +22,7 @@ import uharfbuzz as hb
 import symbols as S
 import frontend
 import markup
-from typst_symbols import direct_symbols
+from typst_symbols import BB_HOLES, direct_symbols
 from engine import Engine, layout_table
 
 UNIT = 10  # horizontal resolution, font units
@@ -345,7 +345,7 @@ if missing:
 
 direct = {ch: c for c, ch in MI.items()}
 ALPH = {}  # alphabet -> {char: token}
-HOLES = {"bb": dict(zip("CHNPQRZ", "ℂℍℕℙℚℝℤ")), "cal": dict(zip("BEFHILMR", "ℬℰℱℋℐℒℳℛ")),
+HOLES = {"bb": BB_HOLES, "cal": dict(zip("BEFHILMR", "ℬℰℱℋℐℒℳℛ")),
          "frak": dict(zip("CHIRZ", "ℭℌℑℜℨ"))}
 for a, (U, L, N) in {"bf": (0x1D400, 0x1D41A, 0x1D7CE), "bb": (0x1D538, 0x1D552, 0x1D7D8),
                      "cal": (0x1D49C, None, None), "scr": (0x1D49C, None, None), "frak": (0x1D504, 0x1D51E, None),
@@ -1776,6 +1776,9 @@ def main(out="dist/typfont"):
     e.order = [g for g in sorted(e.order, key=lambda g: (g != ".notdef", e.kind[g] == 3)) if g not in parked]
     e.order[32512:32512] = quiet
     assert len(quiet) == 256 and len(e.order) < 65535
+    # CFF glyph names must be portable even for non-ASCII input.
+    for name in e.order:
+        assert name.isascii(), name
     fb = FontBuilder(1000, isTTF=False)
     fb.setupGlyphOrder(e.order)
     fb.setupCharacterMap(cmap)

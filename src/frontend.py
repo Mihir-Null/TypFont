@@ -153,7 +153,7 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     # Bind a prefixed sign to a numeric script argument (x^-12).
     signed = {}
     for ch in "+-−":
-        sign = mark("sign_" + ch)
+        sign = mark(f"sign_{ord(ch):04X}")
         signed[raw[ch]] = sign
         emit(sign, ch, A, "M_" + char_tok[cmap[ord(ch)]], mark("signed"))
     e.ctx([([{raw["^"], raw["_"]}], signed, [digits])], base=True, tag="signed script")

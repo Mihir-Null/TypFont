@@ -54,7 +54,7 @@ header { background: #152e3a; color: white; padding: 23px 28px; font-size: 24px;
 small { float: right; color: #d4e7ed; font-size: 16px; line-height: 28px; }
 main { display: grid; grid-template-columns: minmax(max-content, 1.3fr) repeat(2, minmax(max-content, 1fr)); }
 main > * { display: flex; align-items: center; justify-content: center;
-           border-bottom: 1px solid #d0dbe0; padding: 0 28px; white-space: pre; }
+           border-bottom: 1px solid #d0dbe0; padding: 10px 28px; white-space: pre; }
 code, .left { justify-content: start; background: #f5f8fa; color: #23465a; }
 code { font: 16px monospace; }
 b { height: 46px; background: #e8f0f4; }

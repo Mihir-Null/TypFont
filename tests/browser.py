@@ -1,12 +1,27 @@
 """Smoke-test the shipped WOFF2 and exercise real browser editing behavior."""
+from base64 import b64encode
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import shutil
 from threading import Thread
+from zipfile import ZipFile
 
 from playwright.sync_api import sync_playwright
+
+
+def check_downloads():
+    expected = {"LICENSE", "GUST-FONT-LICENSE.txt", "LPPL-1.3c.txt", "NOTICE.md",
+                "typfont.woff2", "typfont.otf", "README.md"}
+    with ZipFile("dist/typfont.zip") as archive:
+        assert expected | {"src/build.py", "src/frontend.py"} <= set(archive.namelist())
+        assert archive.testzip() is None
+    with ZipFile("dist/typfont-demo.zip") as archive:
+        assert expected | {"index.html", "style.css", "editor.js", "typfont.zip"} <= set(archive.namelist())
+        assert archive.testzip() is None
+        assert b64encode(archive.read("typfont.woff2")) in archive.read("style.css")
+        assert archive.read("typfont.zip") == Path("dist/typfont.zip").read_bytes()
 
 
 def run(browser, url):
@@ -87,6 +102,7 @@ def run(browser, url):
 
 
 if __name__ == "__main__":
+    check_downloads()
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory="_site")) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:

@@ -22,6 +22,7 @@ import uharfbuzz as hb
 import symbols as S
 import frontend
 import markup
+from typst_symbols import direct_symbols
 from engine import Engine, layout_table
 
 UNIT = 10  # horizontal resolution, font units
@@ -342,6 +343,7 @@ for c in "%&#_{}$":
 if missing:
     print("not in source font:", *missing)
 
+direct = {ch: c for c, ch in MI.items()}
 ALPH = {}  # alphabet -> {char: token}
 HOLES = {"bb": dict(zip("CHNPQRZ", "ℂℍℕℙℚℝℤ")), "cal": dict(zip("BEFHILMR", "ℬℰℱℋℐℒℳℛ")),
          "frak": dict(zip("CHIRZ", "ℭℌℑℜℨ"))}
@@ -357,6 +359,8 @@ for a, (U, L, N) in {"bf": (0x1D400, 0x1D41A, 0x1D7CE), "bb": (0x1D538, 0x1D552,
             if g:
                 ALPH[a][c] = f"{a}{ord(c):02X}"
                 token(ALPH[a][c], "o", [("math", g)])
+                if a == "bb":
+                    direct[HOLES["bb"].get(c, chr(start + i))] = ALPH[a][c]
 for name, (ch, _) in S.SYMBOLS.items():  # bold greek
     cp = ord(ch)
     b = cp + 0x3A if 0x1D6E2 <= cp <= 0x1D71B else cp - 0x391 + 0x1D6A8 if 0x391 <= cp <= 0x3A9 else None
@@ -376,8 +380,18 @@ for cp in TEXT:
 for cp in TEXT:  # anything without a math meaning is set upright
     char_tok.setdefault(tname(cp), ALPH["rm"][chr(cp)])
 
-if 0x2212 in cmap:
-    char_tok[tname(0x2212)] = char_tok[t("-")]
+# Preserve the original code point outside equations and during recovery.
+# In math, share a token with the corresponding name even when the text
+# font already supplied an outline (e.g. ±, × or ÷).
+direct.update(direct_symbols(cmd_tok, ALPH))
+for ch, atom in direct.items():
+    if ord(ch) not in cmap:
+        g = mg(ch)
+        if g:
+            cmap[ord(ch)] = draw(t(ch), [("math", g, Transform())], gsets["math"][g].width)
+        else:
+            cmap[ord(ch)] = draw(t(ch), outline["g0_" + atom], advance["g0_" + atom])
+    char_tok[t(ch)] = atom
 
 # primes come pre-raised, and are not atoms so they never add space
 tokens["prime"] = None
@@ -428,7 +442,7 @@ tokens["not"] = None
 for z, k in enumerate([1, 0.7, 0.5]):
     draw(f"g{z}_not", [("math", mg("/"), Transform(k, 0, 0, k, 140 * k, 0))], 0)
     metrics["not", z] = (0, 0, 0)
-for c in "23456789nmkpdqrs":  # \\sqrt[n]
+for c in frontend.ROOT_INDICES:  # \\sqrt[n]
     n = f"ix{ord(c):02X}"
     tokens[n] = None
     mark("M_" + n)
@@ -1707,7 +1721,7 @@ e.liga({("nul", g): g for g in SHOWN}, "one cluster")
 e.liga({("nul",) * n: "nul" for n in range(2, 5)}, "one cluster")
 
 # Apply markup after math to avoid styling subscripts or multiplication.
-markup.install(e, cmap)
+markup.install(e, cmap, SHOWN)
 
 # =============================================================================
 # Font file
@@ -1782,7 +1796,7 @@ def main(out="dist/typfont"):
     fb.setupHorizontalMetrics(metricsH)
     fb.setupHorizontalHeader(ascent=1050, descent=-550)
     fb.setupNameTable({"familyName": "TypFont", "styleName": "Regular", "psName": "TypFont-Regular", "fullName": "TypFont",
-                       "uniqueFontIdentifier": "TypFont 0.1", "version": "Version 0.100",
+                       "uniqueFontIdentifier": "TypFont 0.2", "version": "Version 0.200",
                        "copyright": "Derived from New Computer Modern (Antonis Tsolomitis) and Latin Modern (B. Jackowski and J. M. Nowacki).",
                        "description": "Typst math in OpenType. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). Modified outlines and new math shaping rules. See NOTICE.md at https://github.com/Mihir-Null/TypFont.",
                        "licenseDescription": "Outlines from New Computer Modern and Latin Modern. This font is released under the GUST Font License.",
@@ -1790,7 +1804,7 @@ def main(out="dist/typfont"):
                        "vendorURL": "https://github.com/Mihir-Null/TypFont"})
     fb.setupOS2(sTypoAscender=1050, sTypoDescender=-550, sTypoLineGap=0, usWinAscent=1050, usWinDescent=550,
                 fsSelection=0xC0, fsType=8, version=4, sxHeight=431, sCapHeight=683)
-    fb.font["head"].fontRevision = 0.1
+    fb.font["head"].fontRevision = 0.2
     fb.setupPost()
     print("Compiling OpenType layout tables", flush=True)
     gsub, gdef = e.build(["ccmp"])

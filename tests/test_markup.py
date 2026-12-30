@@ -31,6 +31,11 @@ class MarkupTests(unittest.TestCase):
     def test_formula_inside_emphasis(self):
         self.assertEqual(names("*let $x$ vary*"), letters("let ", "tbf") + names("$x$") + letters(" vary", "tbf"))
 
+    def test_inline_boundaries(self):
+        self.assertEqual(names("*let $x$*"), letters("let ", "tbf") + names("$x$"))
+        self.assertEqual(names("_$x$ varies_"), names("$x$") + letters(" varies", "tit"))
+        self.assertEqual(names(r"\$5 *sale*"), letters(r"\$5 ") + letters("sale", "tbf"))
+
     def test_literal_text(self):
         for text in ("mid_word_name", "2 * 3 * 4", "a*b*c", "a = b", "a == b",
                      "=== ", "==== Title", "==Title", "_open", "*open", "`open",

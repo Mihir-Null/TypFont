@@ -14,6 +14,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      manifest: ${{ steps.manifest.outputs.files }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
@@ -31,6 +33,17 @@ jobs:
             dist/typfont.zip
             dist/typfont-demo.zip
             dist/comparison.png
+      - name: Prepare and fingerprint Pages files
+        id: manifest
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.has_pages
+        run: |
+          cp dist/{typfont-demo.zip,comparison.png} _site/
+          cd _site
+          {
+            echo 'files<<EOF'
+            sha256sum -- *
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.has_pages
         with:
@@ -50,6 +63,35 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify published files against the tested build
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          MANIFEST: ${{ needs.build.outputs.manifest }}
+        run: |
+          python - <<'PY'
+          import hashlib, os, time, urllib.request
+          from urllib.parse import quote
+
+          root = os.environ["PAGE_URL"].rstrip("/") + "/"
+          files = os.environ["MANIFEST"].splitlines()
+          assert files, "Missing Pages manifest"
+          for entry in files:
+              digest, filename = entry.split(maxsplit=1)
+              path = "" if filename == "index.html" else quote(filename)
+              url = f"{root}{path}?build={digest[:12]}"
+              for attempt in range(5):
+                  try:
+                      with urllib.request.urlopen(url, timeout=45) as response:
+                          actual = hashlib.file_digest(response, "sha256").hexdigest()
+                      if actual != digest:
+                          raise ValueError(f"Unexpected contents at {url}")
+                      print("Verified", filename)
+                      break
+                  except (OSError, ValueError):
+                      if attempt == 4:
+                          raise
+                      time.sleep(10)
+          PY
 
   release:
     needs: build

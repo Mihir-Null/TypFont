@@ -28,7 +28,9 @@ class FontTests(unittest.TestCase):
             "$sqrt(x$", "$sqrt(x]$", "$x)$", "$alpha + #x$", "$unknown(x)$",
             "$alphabet$", "$alpha1$", "$frac(x)$", "$frac(1,)$", "$frac(,x)$",
             "$frac(x,y,z)$", "$mat(1,;2,3)$", "$x/$", "$/x$", "$x//y$",
-            "$x^^2$", "$x^y^z$", '$"missing$', "$$", "$ $",
+            "$sqrt(a,b)$", "$root( 3 , x,y)$", "$bold(x,y)$", "$display(x,y)$",
+            '$mat(delim: "[", 1,;2,3)$', '$vec(delim: "|",)$', '$mat(delim: "?", 1,2)$',
+            "$α+ℝ/$", "$x^^2$", "$x^y^z$", '$"missing$', "$$", "$ $",
             "$" + "sqrt(" * 8 + "x" + ")" * 8 + "$",
         ]:
             with self.subTest(line=line):
@@ -72,6 +74,44 @@ class FontTests(unittest.TestCase):
         self.assertGreater(positions["g1_n2"], 0)
         self.assertIn("g3_x2211p", names("$ sum_(i=1)^n i $"))
         self.assertIn("g0_x2211p", names("$sum_(i=1)^n i$"))
+
+    def test_direct_input(self):
+        for pasted, typed in [
+            ("α^2 + β^2 = γ^2", "alpha^2 + beta^2 = gamma^2"),
+            ("ε + ϵ + φ + ϕ", "epsilon + epsilon.alt + phi + phi.alt"),
+            ("∂/∂x", "partial/partial x"), ("x ∈ ℝ", "x in RR"),
+            ("ℕ ⊆ ℤ ⊆ ℚ ⊆ ℂ", "NN subset.eq ZZ subset.eq QQ subset.eq CC"),
+            ("a±b×c÷d", "a plus.minus b times c div d"), ("x^−12", "x^-12"),
+            ("𝑥 + ℎ", "x+h"), ("𝕒 + 𝟙", "bb(a) + bb(1)"),
+        ]:
+            with self.subTest(pasted=pasted):
+                self.assertEqual(names(pasted), raw(pasted))
+                self.assertEqual(shape(f"${pasted}$")[:3], shape(f"${typed}$")[:3])
+                self.assertNotIn("t_0024", names(f"${pasted}$"))
+
+    def test_styles_and_roots(self):
+        self.assertIn("g3_x2211p", names("$display(sum_(i=1)^n i)$"))
+        self.assertIn("g0_x2211p", names("$ inline(sum_(i=1)^n i) $"))
+        self.assertEqual(names("$script(x)$"), ["g1_x"])
+        self.assertEqual(names("$sscript(x)$"), ["g2_x"])
+        for i in "3jNz":
+            with self.subTest(index=i):
+                short = f"$root({i},x)$"
+                self.assertIn(f"g0_ix{ord(i):02X}", names(short))
+                self.assertEqual(shape(short)[:3], shape(f"$root( {i} , x)$")[:3])
+
+    def test_table_delimiters(self):
+        for fn, cells in [("mat", "1,2;3,4"), ("vec", "1,2,3")]:
+            for pair in ("()", "[]", "{}", "||"):
+                with self.subTest(fn=fn, pair=pair):
+                    source = f'${fn}(delim: "{pair[0]}", {cells})$'
+                    glyphs, _, end, *_ = shape(source)
+                    self.assertEqual(end, 0)
+                    self.assertEqual([g[:7] for g, _, _ in glyphs if g.startswith("dl_")],
+                                     [f"dl_{ord(c):04X}" for c in pair])
+                    self.assertEqual(shape(source)[:3], shape(source.replace(": ", ":"))[:3])
+                    if pair == "()":
+                        self.assertEqual(shape(source)[:3], shape(f"${fn}({cells})$")[:3])
 
     def test_matrix(self):
         out, _, y, *_ = shape("$mat(1,2;3,4)$")

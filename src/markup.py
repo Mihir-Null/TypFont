@@ -43,13 +43,16 @@ def raw(e, cmap):
     _leave(e, cmap, text)
 
 
-def _emphasis(e, text, delimiter, style, barriers):
+def _emphasis(e, text, delimiter, style, barriers, inline):
     marker = text[delimiter]
     left, right, either, start, end = (
         e.mark(f"{style}_{role}") for role in ("left", "right", "either", "start", "end")
     )
     word = {g for ch, g in text.items() if ch.isalnum()}
     ink = {g for ch, g in text.items() if not ch.isspace() and ch != delimiter}
+    # A finished equation or a raw span can touch an emphasis delimiter.
+    # Treat the boundary as content without restyling its glyphs.
+    ink.update(inline)
     # Word-internal markers and spaces on both sides stay literal.
     e.ctx([([text["\\"]], {marker: marker}, []),
            ([word], {marker: marker}, [word]),
@@ -89,18 +92,21 @@ def _headings(e, text):
     e.simple({level: "nul" for level in levels}, "heading markers")
 
 
-def install(e, cmap):
+def install(e, cmap, math_glyphs):
     """Apply text styles after math has been shaped and clustered."""
     text = _text(e, cmap)
     _enter(e, cmap, text)
     # A dollar still visible here belongs to incomplete or unsupported
     # math. Avoid turning its underscores and stars into markup.
     dollar = text["$"]
+    escaped = e.mark("literal_dollar")
+    e.ctx([([text["\\"]], {dollar: escaped}, [])], see=text.values(), base=True,
+          tag="escaped dollar in markup")
     stop = e.mark("literal_math_end")
     protected = {text[ch]: e.mark(f"literal_{ord(ch)}") for ch in "_*"}
     e.ctx([([dollar], {dollar: stop, **protected}, [])], see={stop}, tag="literal math")
     for delimiter, style in (("*", "tbf"), ("_", "tit")):
-        _emphasis(e, text, delimiter, style, {dollar, stop})
-    e.simple({stop: dollar, **{v: k for k, v in protected.items()}}, "restore literal math")
+        _emphasis(e, text, delimiter, style, {dollar, stop}, {*math_glyphs, "nul", escaped})
+    e.simple({stop: dollar, escaped: dollar, **{v: k for k, v in protected.items()}}, "restore literal math")
     _headings(e, text)
     _leave(e, cmap, text)

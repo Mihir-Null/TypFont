@@ -6,6 +6,7 @@ and function calls separately. No Typst compiler is needed at build time.
 """
 
 from string import ascii_uppercase
+from unicodedata import decomposition
 
 from symbols import ASCII, BIGOPS, SYMBOLS
 
@@ -137,3 +138,20 @@ def symbols(cmd_tok, alph):
     result.update({c * 2: alph["bb"][c] for c in ascii_uppercase if c in alph["bb"]})
     result.update({"mod": cmd_tok["bmod"], "dif": alph["rm"]["d"], "Dif": alph["rm"]["D"]})
     return result
+
+
+def direct_symbols(cmd_tok, alph):
+    """Use the same atom, including its spacing class, for pasted symbols."""
+    names = symbols(cmd_tok, alph)
+    direct = {}
+    for ch, aliases in _NAMES.items():
+        if ch.isascii():
+            continue
+        atom = names[aliases.split()[0]]
+        direct[ch] = atom
+        if 0x1D6FC <= ord(ch) <= 0x1D71B:
+            # Remove the italic font variant only. Full compatibility
+            # normalization would conflate e.g. epsilon and epsilon.alt.
+            _, base = decomposition(ch).split()
+            direct[chr(int(base, 16))] = atom
+    return direct

@@ -26,6 +26,13 @@ EXAMPLES = (
     "$ integral_0^1 x^2 dif x = 1/3 $",
     "$vec(x,y,z)$",
     "$hat(x) + arrow(v)$",
+    "$α^2 + β^2 = γ^2$",
+    "$x ∈ ℝ$",
+    '$mat(delim: "[", 1, 2; 3, 4)$',
+    '$vec(delim: "|", x, y)$',
+    "$root(j, x)$",
+    "$display(sum_(i=1)^n i)$",
+    "$script(x) + sscript(y)$",
 )
 
 

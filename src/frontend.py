@@ -23,9 +23,16 @@ UNARY = {
     "mono": "F_tt", "op": "ar_operatorname",
 }
 BINARY = {"frac": "frac", "binom": "binom"}
+STYLES = {"display": "disp", "inline": "styT", "script": "styS", "sscript": "styU"}
+ROOT_INDICES = "23456789" + string.ascii_letters
 PAIRS = {"(": "()", "[": "[]", "{": "{}", "abs": "||", "norm": "‖‖",
          "floor": "⌊⌋", "ceil": "⌈⌉"}
 TABLES = {"mat": ("c", "()"), "vec": ("c", "()"), "cases": ("l", "{ ")}
+# The value of delim selects a pair of stretchable glyphs. Keep each spelling
+# reversible, including whitespace and the quotes around the opening fence.
+FENCES = {"round": "()", "square": "[]", "brace": "{}", "bar": "||"}
+TABLE_VARIANTS = {f"{fn}_{key}": ("c", pair) for fn in ("mat", "vec")
+                  for key, pair in FENCES.items()}
 START = {"ok_T", "ok_D"}
 END = "c0_d"
 BAD, IGNORE = "syntax_error", "skip"
@@ -74,14 +81,25 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     for name, width in {"thin": ",", "med": "medspace", "thick": "thickspace",
                         "quad": "quad", "wide": "qquad"}.items():
         words[name] = "sp_" + cname(width)
-    calls = {name + "(": name for name in (*UNARY, *BINARY, *PAIRS, *TABLES) if len(name) > 1}
-    for index in "23456789nmkpdqrs":
-        calls["root(" + index + ","] = "root_" + index
+    calls = {name + "(": name for name in (*UNARY, *BINARY, *STYLES, *PAIRS, *TABLES)
+             if len(name) > 1}
+    for space in ("", " "):
+        for index in ROOT_INDICES:
+            for pad in ("", " "):
+                calls[f"root({space}{index}{pad},"] = "root_" + index
+        for fn in ("mat", "vec"):
+            for key, pair in FENCES.items():
+                calls[f'{fn}(delim:{space}"{pair[0]}",'] = f"{fn}_{key}"
     spell = {g: c for c, g in raw.items() if g != quote}
     ligatures = {}
     for i, word in enumerate(sorted(set(words) | set(calls))):
         assert len(word) > 1, word
-        key = tuple(raw[c] for c in word)
+        if '"' in word:
+            # Quoted characters have already become protected marks.
+            prefix, fence, suffix = word.split('"')
+            key = (*(raw[c] for c in prefix), qo, quoted[raw[fence]], qc, raw[suffix])
+        else:
+            key = tuple(raw[c] for c in word)
         glyph = e.base(f"word_{i}")
         ligatures[key] = glyph
         spell[glyph] = word
@@ -134,7 +152,7 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     emit(decimal, ".", "number_start", "M_s2E", "number_end")
     # Bind a prefixed sign to a numeric script argument (x^-12).
     signed = {}
-    for ch in "+-":
+    for ch in "+-−":
         sign = mark("sign_" + ch)
         signed[raw[ch]] = sign
         emit(sign, ch, A, "M_" + char_tok[cmap[ord(ch)]], mark("signed"))
@@ -230,14 +248,18 @@ def _groups(e, depth, kinds):
     for name, token in (UNARY | BINARY).items():
         begin[name] = [A, "M_" + token, "group_open"]
         finish[name] = ["group_close", Z]
-    for i in "23456789nmkpdqrs":
+    for name, token in STYLES.items():
+        begin[name] = [A, "group_open", "M_" + token]
+        finish[name] = ["group_close", Z]
+    for i in ROOT_INDICES:
         begin["root_" + i] = [A, f"M_ix{ord(i):02X}", "M_sqrt", "group_open"]
         finish["root_" + i] = ["group_close", Z]
     for name, (left, right) in PAIRS.items():
         begin[name] = [A, "group_lr", "L_" + kinds[left]]
         finish[name] = ["R_" + kinds[right], "group_close", Z]
     begin["("], finish["("] = [P], [Q]
-    for name, (table, (left, right)) in TABLES.items():
+    tables = TABLES | TABLE_VARIANTS
+    for name, (table, (left, right)) in tables.items():
         begin[name] = [A, "group_lr", "L_" + kinds[left], "MK_" + table, "group_matrix", "group_open"]
         finish[name] = ["group_close", "group_close", "R_" + kinds.get(right, "none"), "group_close", Z]
 
@@ -246,6 +268,9 @@ def _groups(e, depth, kinds):
     active = {name: mark("active_" + name) for name in begin}
     done = {name: mark("done_" + name) for name in begin}
     binary = {active[name] for name in BINARY}
+    matrices = {active[k] for k in tables if k.startswith("mat")}
+    vertical = {active[k] for k in tables} - matrices
+    single = {active[k] for k in begin if k in UNARY or k in STYLES or k.startswith("root_")}
     matched = mark("argument_separator")
     col, row = mark("column"), mark("row")
     for d in reversed(range(depth + 1)):
@@ -260,8 +285,9 @@ def _groups(e, depth, kinds):
                    for k in begin] + [([set(done.values())], {"end_" + c: BAD for c in ")]}"}, [])],
                   see=set(close.values()), tag="delimiter type")
             e.ctx([([binary], {COMMA: matched}, []),
-                   ([active["mat"]], {COMMA: col, SEMI: row}, []),
-                   ([{active["vec"], active["cases"]}], {COMMA: row}, [])],
+                   ([single], {COMMA: BAD, SEMI: BAD}, []),
+                   ([matrices], {COMMA: col, SEMI: row}, []),
+                   ([vertical], {COMMA: row, SEMI: BAD}, [])],
                   see=set(active.values()) | set(done.values()) | {matched}, tag="arguments")
             e.ctx([([binary], {done[k]: BAD for k in BINARY}, []),
                    ([matched], {COMMA: BAD}, [])],

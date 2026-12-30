@@ -8,6 +8,8 @@ TypFont is an experimental OpenType font for a subset of [Typst math](https://ty
 
 [Download fonts and licenses](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont.zip) · [Download the offline playground](https://github.com/Mihir-Null/TypFont/releases/latest/download/typfont-demo.zip) · [Compare with Typst](https://github.com/Mihir-Null/TypFont/releases/latest/download/comparison.png)
 
+![TypFont rendering the quadratic formula above the original Typst source](docs/editor.png)
+
 ## Try it
 
 Extract the playground ZIP and open `index.html`. Click an example to load it into the editable text box. Switch to **Source** to see the same text in a plain font.
@@ -47,12 +49,12 @@ For desktop use, install `typfont.otf`, select **TypFont** in an application wit
 | `*bold*`, `_italic_`, `` `code` `` | Single-line text styles |
 | `= Title`, `== Section`, `=== Subsection` | Headings at the start of a shaping run |
 
-Use spaces between variables, as in `$a b$`. Several letters together denote a name, such as `alpha` or `sin`. Quote words inside an equation. Use matching spaces at both dollar signs for display style, or leave both spaces out for inline math. See [symbol names](src/typst_symbols.py) and [recognized calls](src/frontend.py).
+The font recognizes 546 symbol names, operators and shorthands. Use spaces between variables, as in `$a b$`. Several letters together denote a name, such as `alpha` or `sin`. Quote words inside an equation. Use matching spaces at both dollar signs for display style, or leave both spaces out for inline math. See [symbol names](src/typst_symbols.py) and [recognized calls](src/frontend.py).
 
 ## Limits
 
-- A formula must fit in a single shaping run. Line breaks, font fallback, syntax highlighting and some editors split text into separate runs. Allow enough line height for tall expressions. A font cannot create a block or move surrounding lines.
-- The parser supports up to seven levels of layout groups. Each script and fraction argument uses a level, and a matrix uses three. Use parentheses for repeated powers. Up to three consecutive fraction slashes can be reduced at one level.
+- A formula must fit in a single shaping run. Line breaks, font fallback, syntax highlighting and some editors split text into separate runs. Allow enough line height for tall expressions. Tested with HarfBuzz and Chromium. Safari, Office and native platform text controls may behave differently. A font cannot create a block or move surrounding lines.
+- The parser supports up to seven levels of layout groups. Each script and fraction argument uses a level, and a matrix uses three. Use parentheses for repeated powers. Up to three consecutive fraction slashes can be reduced at one level. Use small matrices with up to ten columns. Indexed roots accept a single digit from 2 to 9 or one of `n m k p d q r s` immediately after `root(`.
 - Incomplete formulas and many unsupported inputs stay as source. This is a finite grammar, so some unsupported expressions can still display incorrectly. It does not evaluate Typst code, resolve user-defined names, import packages, implement named function arguments or lay out multiline equations.
 - The font uses Computer Modern metrics and TexFont's layout algorithms. Spacing, sizes and optical details can differ from Typst. Plain text and markup primarily support Latin characters. Selection and cursor behavior depend on the host application.
 - The underlying text is the accessible source. For published documents that need semantic math, page layout or precise Typst output, use the Typst compiler.

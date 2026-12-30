@@ -67,4 +67,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
             --title "TypFont ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "Start with typfont.zip for fonts, source and licenses, or extract typfont-demo.zip to try the offline editor. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). Code under MIT. Fonts under the GUST Font License." \
             typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png

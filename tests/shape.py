@@ -10,24 +10,24 @@ def names(s):
     return [name for name, _, _ in shape(s)[0]]
 
 
-def shape(s):
+def shape(s, features=None):
     b = hb.Buffer()
     b.add_str(s)
     b.guess_segment_properties()
     if not s:
         return [], 0, 0, 0, 0.0
     t = time.perf_counter()
-    hb.shape(font, b, {})
+    hb.shape(font, b, features or {})
     dt = time.perf_counter() - t
-    x, out = 0, []
+    x, end, out = 0, 0, []
     for i, p in zip(b.glyph_infos, b.glyph_positions):
-        n = font.glyph_to_string(i.codepoint)
+        n = font.glyph_to_string(i.codepoint).removeprefix("piece_")
+        # The final advance glyphs are blank and carry no vertical move.
+        if n != "pad" and not n.startswith("pay_"):
+            end = p.y_offset + (int(n[2:]) if n.startswith("v_") else 0)
         if n.startswith(("g", "t_", "dl_", "rad", "acc", "bar", "h", ".")) or n.startswith(("tbf_", "tit_", "tt_")):
             out.append((n, x + p.x_offset, p.y_offset))
         x += p.x_advance
-    # where the pen is left: a trailing vertical move only shows in what follows
-    last = font.glyph_to_string(b.glyph_infos[-1].codepoint)
-    end = b.glyph_positions[-1].y_offset + (int(last[2:]) if last.startswith("v_") else 0)
     return out, x, end, len(b.glyph_infos), dt
 
 

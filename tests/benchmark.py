@@ -24,8 +24,34 @@ def layout(font, text):
     buf.add_str(text)
     buf.guess_segment_properties()
     hb.shape(font, buf)
-    return [(font.glyph_to_string(i.codepoint), p.x_advance, p.y_advance, p.x_offset, p.y_offset)
-            for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
+    pen = 0
+    ink = []
+    for info, pos in zip(buf.glyph_infos, buf.glyph_positions):
+        name = font.glyph_to_string(info.codepoint).removeprefix("piece_")
+        if name.startswith(("g", "t_", "bar", "rad", "acc", "dl_", "cb_", ".")):
+            ink.append((name, pen + pos.x_offset, pos.y_offset))
+        pen += pos.x_advance
+    return ink, pen
+
+
+def compare_layout(fonts, name, text):
+    """Check the same visible glyphs, x positions and total advance.
+
+    Changes to script clearance, radical rules and display operator heights
+    intentionally move ink vertically. Inline matrices also shrink their cells
+    by one style and use Typst's half-em column gap.
+    """
+    (left, a), (right, b) = (layout(font, text) for font in fonts)
+    if name == "Matrix":
+        digits = lambda ink: [g.split("_", 1)[1] for g, _, _ in ink if g.startswith("g")]
+        if digits(left) != digits(right) or not 0 < b < a:
+            raise ValueError(f"Unexpected matrix contents or width: {left}, {right}")
+        return
+    if a != b or [g[:2] for g in left] != [g[:2] for g in right]:
+        raise ValueError(f"Horizontal layout changed for {name}: {text}")
+    delta = max(abs(x[2] - y[2]) for x, y in zip(left, right))
+    if delta > {"Short formula": 40, "Quadratic": 20, "Limits": 100}.get(name, 0):
+        raise ValueError(f"Unexpected vertical shift of {delta} units in {name}")
 
 
 def measure(font, text, count):
@@ -56,8 +82,7 @@ def main():
         report(f"{suffix.upper()} (KiB)", *((d / f"typfont.{suffix}").stat().st_size / 1024 for d in dirs))
     totals = [0, 0]
     for name, text in CASES.items():
-        if layout(fonts[0], text) != layout(fonts[1], text):
-            raise ValueError(f"Unexpected layout change in {name}: {text}")
+        compare_layout(fonts, name, text)
         samples = [[], []]
         for font in fonts:
             measure(font, text, 5)

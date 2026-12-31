@@ -24,7 +24,7 @@ ACCENTS = {
 }
 BRACES = {"overbrace": "M_sup", "underbrace": "M_sub"}
 UNARY = {
-    **ACCENTS, "bar": "acc_bar",
+    **ACCENTS,
     "sqrt": "sqrt", "overline": "overline", "underline": "underline",
     "bold": "F_bf", "upright": "F_rm", "italic": "F_it", "bb": "F_bb",
     "cal": "F_cal", "scr": "F_scr", "frak": "F_frak", "sans": "F_sf",
@@ -33,14 +33,34 @@ UNARY = {
 BINARY = {"frac": "frac", "binom": "binom"}
 STYLES = {"display": "disp", "inline": "styT", "script": "styS", "sscript": "styU"}
 ROOT_INDICES = "23456789" + string.ascii_letters
-PAIRS = {"(": "()", "[": "[]", "{": "{}", "abs": "||", "norm": "‖‖",
-         "floor": "⌊⌋", "ceil": "⌈⌉"}
+# Delimiter symbols are callable in Typst. Keep their names as ordinary
+# symbols too, for instance in a standalone "chevron.l" or "bracket.r".
+FENCES = {
+    "paren": "()", "bracket": "[]", "brace": "{}", "bar": "||",
+    "bar.v.double": "‖‖", "chevron": "⟨⟩", "bracket.l.stroked": "⟦⟧",
+    "floor": "⌊⌋", "ceil": "⌈⌉",
+}
+PAIRS = {
+    "(": "()", "[": "[]", "{": "{}", "abs": "||", "norm": "‖‖", "round": "⌊⌉",
+    **FENCES,
+    "bar.v": "||", "bar.double": "‖‖", "chevron.l": "⟨⟩",
+    "paren.l": "()", "bracket.l": "[]", "brace.l": "{}",
+}
+# Limit named options to a fixed set of literal values. They become scoped
+# tokens, so a nested matrix or a comma in a quoted cell cannot steal one.
 TABLES = {"mat": ("c", "()"), "vec": ("c", "()"), "cases": ("l", "{ ")}
-# The value of delim selects a pair of stretchable glyphs. Keep each spelling
-# reversible, including whitespace and the quotes around the opening fence.
-FENCES = {"round": "()", "square": "[]", "brace": "{}", "bar": "||"}
-TABLE_VARIANTS = {f"{fn}_{key}": ("c", pair) for fn in ("mat", "vec")
-                  for key, pair in FENCES.items()}
+OPTIONS = {"no_delim": ("#none",), "reverse": ("#true",), "normal": ("#false",)}
+for key, pair in FENCES.items():
+    OPTIONS[key] = (key, *(f'"{ch}"' for ch in dict.fromkeys(pair)))
+OPTIONS["bar"] += ("bar.v",)
+OPTIONS["bar.v.double"] += ("bar.double",)
+TABLE_VARIANTS = {
+    f"{fn}_{key}": (style, pair if fn != "cases" else pair[0] + " ")
+    for fn, (style, _) in TABLES.items()
+    for key, pair in (FENCES | {"no_delim": "  "}).items()
+}
+TABLE_VARIANTS.update({"cases_reverse": ("l", " }"), "cases_normal": TABLES["cases"]})
+MID = {"mid(|)": "|", "mid(‖)": "‖", "mid(||)": "‖", "mid(bar.v)": "|", "mid(bar.v.double)": "‖"}
 START = {"ok_T", "ok_D"}
 END = "c0_d"
 BAD, IGNORE = "syntax_error", "skip"
@@ -48,7 +68,9 @@ A, Z, P, Q = "atom_start", "atom_end", "paren_start", "paren_end"
 UP, DOWN, DIV = "up", "down", "divide"
 COMMA, SEMI, WALL = "comma", "semicolon", "boundary"
 ALIGN, BREAK = "alignment_point", "line_break"
-EDGES = {A, Z, UP, DOWN, DIV, COMMA, SEMI, ALIGN, BREAK}
+OPTION = {key: "opt_" + key for key in OPTIONS}
+MIDDLES = {ch: f"middle_{ord(ch):04X}" for ch in MID.values()}
+EDGES = {A, Z, UP, DOWN, DIV, COMMA, SEMI, ALIGN, BREAK, *OPTION.values(), *MIDDLES.values()}
 
 
 def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
@@ -59,7 +81,8 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     opening, closing, padded, display, esc = [
         mark("dollar_" + x) for x in ("open", "close", "padded", "display", "escape")
     ]
-    e.ctx([([cmap[92]], {dollar: esc}, [])], base=True, tag="escaped dollar")
+    e.ctx([([cmap[92], cmap[92]], {dollar: dollar}, []),
+           ([cmap[92]], {dollar: esc}, [])], see={esc}, base=True, tag="escaped dollar")
     delim = mark("dollar")
     e.simple({dollar: delim})
     e.ctx([([opening], {delim: closing}, []), ([], {delim: opening}, [])],
@@ -71,11 +94,14 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
           tag="complete formulas")
     e.ctx([([START], {closing: END, padded: END}, [])],
           see={opening, display, END}, tag="closing dollar")
-    e.simple(dict.fromkeys((opening, display, closing, padded, esc), dollar))
+    e.simple(dict.fromkeys((opening, display, closing, padded), dollar))
 
     raw = {chr(cp): e.base(f"src_{cp:04X}") for cp in cmap if cp != 36}
     lex = {cmap[ord(c)]: g for c, g in raw.items()}
+    # A literal dollar inside math should not interrupt the run of src_ glyphs.
+    raw["$"] = lex[esc] = e.base("src_0024")
     e.ctx([([START | set(lex.values())], lex, [])], see={END}, base=True, tag="enter math")
+    e.simple({esc: dollar}, "escaped dollars outside math")
 
     # Quoted text is an opaque operand, including commas and slash signs.
     quote = raw['"']
@@ -83,30 +109,41 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     e.simple({quote: qo})
     e.ctx([([qo], {qo: qc}, [])], see=START | {END, qc}, tag="pair quotes")
     quoted = {raw[c]: mark("quoted_" + g) for c, g in alph["rm"].items() if c in raw}
+    extra_fences = sorted(set("".join(FENCES.values())) - alph["rm"].keys())
+    for ch in extra_fences:
+        quoted[raw[ch]] = mark(f"quoted_fence_{ord(ch):04X}")
     e.ctx([([qo], quoted, [])], see={qc, END}, base=True, tag="quoted text")
     e.ctx([([], {qo: [BAD, qo]}, [END])], see={qc}, tag="unclosed quote")
 
     words = symbols(cmd_tok, alph)
+    # Backslash + punctuation is one literal atom. The slash, comma,
+    # semicolon and ampersand must never trigger parser actions here.
+    for ch in "/,;:_^&$#@()[]{}|+-=<>.*!?%":
+        words["\\" + ch] = cmd_tok[ch] if ch in "%&#_{}$" else char_tok[cmap[ord(ch)]]
+    words["\\\\"] = words["backslash"]
+    options = {}
+    for key, values in OPTIONS.items():
+        name = "reverse" if key in ("normal", "reverse") else "delim"
+        for value in values:
+            for space in ("", " "):
+                options[f"{name}:{space}{value}"] = OPTION[key]
     for name, width in {"thin": ",", "med": "medspace", "thick": "thickspace",
                         "quad": "quad", "wide": "qquad"}.items():
         words[name] = "sp_" + cname(width)
-    calls = {name + "(": name for name in (*UNARY, *BRACES, *BINARY, *STYLES, *PAIRS, *TABLES, "accent")
+    calls = {name + "(": name for name in (*UNARY, *BRACES, *BINARY, *STYLES, *PAIRS, *TABLES, "accent", "lr")
              if len(name) > 1}
     for space in ("", " "):
         for index in ROOT_INDICES:
             for pad in ("", " "):
                 calls[f"root({space}{index}{pad},"] = "root_" + index
-        for fn in ("mat", "vec"):
-            for key, pair in FENCES.items():
-                calls[f'{fn}(delim:{space}"{pair[0]}",'] = f"{fn}_{key}"
     spell = {g: c for c, g in raw.items() if g != quote}
     ligatures = {}
-    for i, word in enumerate(sorted(set(words) | set(calls) | set(ACCENTS))):
+    for i, word in enumerate(sorted(set(words) | set(calls) | set(ACCENTS) | set(options) | set(MID))):
         assert len(word) > 1, word
         if '"' in word:
             # Quoted characters have already become protected marks.
             prefix, fence, suffix = word.split('"')
-            key = (*(raw[c] for c in prefix), qo, quoted[raw[fence]], qc, raw[suffix])
+            key = (*(raw[c] for c in prefix), qo, quoted[raw[fence]], qc, *(raw[c] for c in suffix))
         else:
             key = tuple(raw[c] for c in word)
         glyph = e.base(f"word_{i}")
@@ -122,6 +159,28 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     right = {g for g, w in spell.items() if w[0].isalnum()}
     e.ctx([([left], {g: [BAD, g] for g in right}, [])],
           see=START | {END, qo, qc} | set(quoted.values()), base=True, tag="unknown identifier")
+
+    # A source space next to quoted text counts as one word space when
+    # followed or preceded by an ordinary operand. Keep relation, operator
+    # and punctuation spacing under the control of the math layout rules.
+    alnum = {raw[ch] for ch in raw if ch.isalnum()}
+    letters = {char_tok[cmap[ord(ch)]] for ch in raw if ch.isalnum()}
+    letters.update(alph["bb"].values())
+    alnum.update(g for g, w in spell.items() if words.get(w) in letters)
+    starts = alnum | {qo, raw["("], raw["["], raw["{"]} | {
+        g for g, w in spell.items() if w in calls and calls[w] != "op"
+    }
+    ends = alnum | {qc, raw[")"], raw["]"], raw["}"]}
+    # Ignore extra spaces during the boundary check, then restore them
+    # for the usual reversible expansion in case the formula is invalid.
+    extra = mark("extra_gap")
+    visible = START | {END, qo, qc} | set(quoted.values())
+    gap = raw[" "]
+    e.ctx([([gap], {gap: extra}, [])], see=visible, base=True, tag="repeated spaces")
+    word_gap = {gap: quoted[gap]}
+    e.ctx([([qc], word_gap, [starts]), ([ends], word_gap, [qo])],
+          see=visible, base=True, tag="quoted word boundaries")
+    e.simple({extra: gap})
 
     expansion, saved = {}, {}
     # Keep accent names distinct until the parser knows if they are the
@@ -139,6 +198,9 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
         if c in raw:
             emit(quoted[raw[c]], c, "M_" + n if c != " " else "M_sp_" + cname(" "))
 
+    for ch in extra_fences:
+        emit(quoted[raw[ch]], ch, "M_" + char_tok[cmap[ord(ch)]])
+
     for g, w in spell.items():
         if w in calls or w in ("(", "[", "{"):
             name = calls.get(w, w)
@@ -147,6 +209,10 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
             emit(g, w, "group_close", mark("end_" + w))
         elif w in ("^", "_", "/", ",", ";"):
             emit(g, w, {"^": UP, "_": DOWN, "/": DIV, ",": COMMA, ";": SEMI}[w])
+        elif w in options:
+            emit(g, w, options[w])
+        elif w in MID:
+            emit(g, w, A, MIDDLES[MID[w]], Z)
         elif w in selectors:
             emit(g, w, A, selectors[w], Z)
         elif w in words:
@@ -186,7 +252,13 @@ def _lex(e, cmap, char_tok, cmd_tok, alph, cname):
     e.ctx([(["signed"], {"number_start": IGNORE}, [])], see=cuts | {"number_end"})
     e.simple({"number_start": A, "number_end": Z, "more_digits": IGNORE})
     ordinary = {g: "M_" + words[name] if name in words else BAD for name, g in selectors.items()}
-    return saved, selectors, ordinary
+    # In lr(...), choose the two outermost atoms as potential fences.
+    fence_tokens = {"M_" + char_tok[cmap[ord(ch)]]: ch for ch in "|‖⟨⟩⟦⟧⌊⌋⌈⌉"}
+    fence_tokens.update({"M_" + words["\\" + ch]: ch for ch in "()[]{}"})
+    for name, pair in FENCES.items():
+        if name in words:
+            fence_tokens["M_" + words[name]] = pair[0]
+    return saved, selectors, ordinary, fence_tokens
 
 
 def _depth(e, depth, opens, close, tag):
@@ -278,7 +350,60 @@ def _equations(e):
     }
 
 
-def _groups(e, depth, kinds, selectors):
+def _table_options(e, active, cl):
+    """Read an optional first or last named argument of mat, vec or cases.
+
+    Run after scope activation. Checking the closing edge as well as the
+    comma keeps e.g. delim: bar + x from swallowing an expression.
+    """
+    calls = set(active.values()) | {cl}
+    edges = calls | EDGES | {P, Q}
+    named = {g: e.mark("table_" + g) for g in OPTION.values()}
+    # Move the argument separator out of the table's cell stream.
+    e.ctx([([{active[k] for k in TABLES}], named, [COMMA])],
+          see=edges, tag="leading table option")
+    e.ctx([([set(named.values())], {COMMA: IGNORE}, [])], see=edges)
+    e.ctx([([COMMA], named, [cl])], see=edges, tag="trailing table option")
+    e.ctx([([], {COMMA: IGNORE}, [set(named.values())])], see=edges)
+    selected = {}
+    for key, opt in OPTION.items():
+        selected[named[opt]] = {
+            active[k]: active[f"{k}_{key}"] for k in TABLES if f"{k}_{key}" in active
+        }
+    e.ctx([([], change, [g]) for g, change in selected.items()], see=calls, tag="table variant")
+    # Consume the option exactly once and only in the right kind of call.
+    consumed = e.mark("used_option")
+    e.ctx([([set(change.values())], {g: consumed}, []) for g, change in selected.items()],
+          see=calls | {consumed}, tag="check table option")
+    e.simple({consumed: IGNORE, **dict.fromkeys([*OPTION.values(), *named.values()], BAD)})
+
+
+def _lr(e, active, done, kinds, fence_tokens):
+    """Split off boundary atoms in lr(...), including escaped interval ends."""
+    edges = EDGES | {P, Q, "group_open", "group_close", "group_lr", "M_prime"}
+    sides = {}
+    for side in "LR":
+        sides[side] = {src: e.mark(f"outer_{side}_{kinds[ch]}") for src, ch in fence_tokens.items()}
+    left, right = sides["L"], sides["R"]
+    e.ctx([([active["lr"], A], left, [Z]), ([A], right, [Z, done["lr"]])],
+          see=edges, tag="lr boundary delimiters")
+    fences = set(left.values()) | set(right.values())
+    e.ctx([([], {A: IGNORE}, [fences]), ([fences], {Z: IGNORE}, [])],
+          see=edges, tag="exclude lr fences from operands")
+    # A left or right delimiter may be absent, e.g. lr(\{ x/y).
+    e.ctx([([], {active["lr"]: e.mark("lr_open")}, [fences]),
+           ([fences], {done["lr"]: e.mark("lr_close")}, [])],
+          see=set(active.values()) | set(done.values()), tag="delimited lr")
+    a, z = e.mark("outer_atom"), e.mark("outer_end")
+    e.ctx([([], {"lr_open": [a, "group_lr"]}, [set(left.values())]),
+           ([], {"lr_open": [a, "group_lr", "L_none"]}, []),
+           ([set(right.values())], {"lr_close": ["group_close", z]}, []),
+           ([], {"lr_close": ["R_none", "group_close", z]}, [])],
+          see=set(active.values()) | set(done.values()), tag="lr sides")
+    e.simple({g: g.removeprefix("outer_") for g in fences})
+
+
+def _groups(e, depth, kinds, selectors, fence_tokens):
     """Resolve calls and reduce from inner parentheses to outer expressions."""
     mark = e.mark
     levels = range(1, depth + 1)
@@ -317,11 +442,24 @@ def _groups(e, depth, kinds, selectors):
         finish[name] = ["R_" + kinds[right], "group_close", Z]
     begin["("], finish["("] = [P], [Q]
     tables = TABLES | TABLE_VARIANTS
-    for name, (table, (left, right)) in tables.items():
-        begin[name] = [A, "group_lr", "L_" + kinds[left], "MK_" + table, "group_matrix", "group_open"]
-        finish[name] = ["group_close", "group_close", "R_" + kinds.get(right, "none"), "group_close", Z]
+    for name, (table, pair) in tables.items():
+        left, right = pair
+        prefix = ["group_lr", "L_" + kinds.get(left, "none")] if pair.strip() else []
+        suffix = ["R_" + kinds.get(right, "none"), "group_close"] if pair.strip() else []
+        begin[name] = [A, *prefix, "MK_" + table, "group_matrix", "group_open"]
+        finish[name] = ["group_close", "group_close", *suffix, Z]
 
-    start = {name: "fn_" + name for name in begin}
+    # The lr(...) wrapper is an atom even when it has no fences.
+    begin["lr"], finish["lr"] = [A], [Z]
+    start = {name: "fn_" + name for name in begin if name not in TABLE_VARIANTS}
+    # An interval may mix round and square endpoints. Parentheses in
+    # (a,b] must remain visible even if the interval is a fraction operand.
+    mixed = {"(": ("open_closed", "(]"), "[": ("closed_open", "[)")}
+    for name, (left, right) in mixed.values():
+        begin[name] = [A, "group_lr", "L_" + kinds[left]]
+        finish[name] = ["R_" + kinds[right], "group_close", Z]
+    closing = dict.fromkeys(begin, "end_)")
+    closing.update({"[": "end_]", "{": "end_}", "open_closed": "end_]"})
     # The lexer puts the function kind after its opening marker.
     active = {name: mark("active_" + name) for name in begin}
     done = {name: mark("done_" + name) for name in begin}
@@ -340,14 +478,18 @@ def _groups(e, depth, kinds, selectors):
         if d:
             e.simple({BREAK: BAD, ALIGN: BAD}, "reject nested alignment")
             op, cl = opens[d]["group_open"], close[d]
-            e.ctx([([op], {start[k]: active[k] for k in begin}, [])],
+            e.ctx([([op], {start[k]: active[k] for k in start}, [])],
                   see=set(close.values()) | {v["group_open"] for v in opens.values()} | START | {END},
                   tag="activate call")
+            _table_options(e, active, cl)
+            e.ctx([([], {active[k]: active[name]}, [cl, closing[name]])
+                   for k, (name, _) in mixed.items()],
+                  see=set(active.values()) | set(close.values()), tag="mixed interval")
             e.ctx([([active[k]], {cl: done[k]}, []) for k in begin], tag="match call")
-            e.ctx([([done[k]], {"end_" + PAIRS[k][1] if k in ("[", "{") else "end_)": IGNORE}, [])
+            e.ctx([([done[k]], {closing[k]: IGNORE}, [])
                    for k in begin] + [([set(done.values())], {"end_" + c: BAD for c in ")]}"}, [])],
                   see=set(close.values()), tag="delimiter type")
-            e.ctx([([binary], {COMMA: matched}, []),
+            e.ctx([([binary], {COMMA: matched, SEMI: BAD}, []),
                    ([active["accent"]], {COMMA: accent_sep, SEMI: BAD}, []),
                    *[([active[k]], {COMMA: g, SEMI: BAD}, []) for k, g in annotations.items()],
                    ([single], {COMMA: BAD, SEMI: BAD}, []),
@@ -366,6 +508,8 @@ def _groups(e, depth, kinds, selectors):
             e.ctx([([], {active["accent"]: active[k]}, [g]) for k, g in chosen.items()],
                   see=set(active.values()) | set(done.values()), tag="resolve accent")
             e.simple(dict.fromkeys(chosen.values(), IGNORE))
+            e.ctx([([col] * 9, {col: BAD}, [])],
+                  see=set(active.values()) | set(done.values()) | {row}, tag="matrix capacity")
             # The empty space between two calls is fine. Inside a call, each
             # argument must have content between its opening and closing edges.
             sep = breaks | {col, row}
@@ -374,7 +518,9 @@ def _groups(e, depth, kinds, selectors):
                   see=EDGES | {P, Q}, tag="empty argument")
             e.simple({op: WALL, **{g: [g, WALL] for g in done.values()},
                       **{g: [g, WALL] for g in sorted(sep)}}, "scope walls")
+            _lr(e, active, done, kinds, fence_tokens)
         else:
+            e.simple(dict.fromkeys(OPTION.values(), BAD))
             lines = _equations(e)
         e.simple({COMMA: [WALL, "M_s2C", WALL], SEMI: [WALL, "M_s3B", WALL]})
         _operands(e)
@@ -385,6 +531,7 @@ def _groups(e, depth, kinds, selectors):
                       **{done[k]: finish[k] for k in begin},
                       # The layout engine pairs a brace with its script.
                       **{g: ["group_close", BRACES[k], "group_open"] for k, g in annotations.items()},
+                      "outer_atom": A, "outer_end": Z,
                       accent_sep: IGNORE, matched: ["group_close", "group_open"],
                       col: ["group_close", "AMPv", "group_open"],
                       row: ["group_close", "CRv", "group_open"]}, "emit call")
@@ -393,8 +540,8 @@ def _groups(e, depth, kinds, selectors):
 def install(e, cmap, char_tok, cmd_tok, alph, kinds, depth, cname):
     mark = e.mark
     mark(BAD, IGNORE, P, Q, WALL, "group_open", "group_close", "group_lr", "group_matrix", *sorted(EDGES))
-    saved, selectors, ordinary = _lex(e, cmap, char_tok, cmd_tok, alph, cname)
-    _groups(e, depth, kinds, selectors)
+    saved, selectors, ordinary, fence_tokens = _lex(e, cmap, char_tok, cmd_tok, alph, cname)
+    _groups(e, depth, kinds, selectors, fence_tokens)
     e.simple(ordinary, "ordinary symbols outside accent calls")
 
     # Single glyphs use the small accent with italic correction. For a
@@ -409,6 +556,17 @@ def install(e, cmap, char_tok, cmd_tok, alph, kinds, depth, cname):
                  "group_matrix": f"vo_{d}_m"} for d in range(1, depth + 1)}
     close = {d: f"vc_{d}" for d in opens}
     _depth(e, depth, opens, close, "layout depth")
+
+    # Only an actual delimiter group can size a middle bar. Resolve the
+    # innermost groups first, after stripping grouping parentheses from
+    # scripts and fractions. Otherwise x/(a mid(|) b) loses its bar.
+    fixed = {g: "M_" + char_tok[cmap[ord(ch)]] for ch, g in MIDDLES.items()}
+    stretch = {g: f"M_B{kinds[ch]}4cm" for ch, g in MIDDLES.items()}
+    for d in reversed(opens):
+        e.ctx([([opens[d]["group_lr"]], stretch, []),
+               ([{opens[d]["group_open"], opens[d]["group_matrix"]}], fixed, [])],
+              see={close[d]}, tag="middle delimiter")
+    e.simple(fixed, "unpaired middle delimiter")
 
     # A single error invalidates the whole formula. Drop layout markers and
     # restore the original glyphs, including every typed space and delimiter.

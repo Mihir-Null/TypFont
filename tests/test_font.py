@@ -18,6 +18,9 @@ class FontTests(unittest.TestCase):
                 self.assertIn("TexFont", font["name"].getDebugName(10))
                 self.assertIn("GUST", font["name"].getDebugName(13))
                 self.assertEqual(font["OS/2"].fsType, 8)
+                self.assertEqual(font["head"].fontRevision, 1.0)
+                self.assertTrue(font["OS/2"].ulCodePageRange1 & 1)  # Latin 1
+                self.assertGreater(len(font["CFF "].cff.GlobalSubrs), 0)
                 self.assertNotIn("Wasm", font)
             for tag in ("GSUB", "GPOS", "GDEF", "CFF ", "cmap"):
                 self.assertEqual(otf.getTableData(tag), web.getTableData(tag), tag)
@@ -116,13 +119,30 @@ class FontTests(unittest.TestCase):
     def test_matrix(self):
         out, _, y, *_ = shape("$mat(1,2;3,4)$")
         self.assertEqual(y, 0)
-        a, b, c, d = [(x, y) for name, x, y in out if name.startswith("g0_n")]
-        self.assertEqual(a[0], c[0])
-        self.assertEqual(b[0], d[0])
+        a, b, c, d = [(x, y) for name, x, y in out if name.startswith("g1_n")]
+        # A script digit advances by 399 units. Each cell's return
+        # movement is measured in 10-unit steps, or 400 per digit.
+        self.assertAlmostEqual(a[0], c[0], delta=2)
+        self.assertAlmostEqual(b[0], d[0], delta=2)
         self.assertEqual(a[1], b[1])
         self.assertEqual(c[1], d[1])
         self.assertGreater(a[1], c[1])
         self.assertLess(a[0], b[0])
+
+    def test_table_style_and_spacing(self):
+        # Reference values from Typst's default math font (tools/metrics.py).
+        for outer, size, width, pitch in [("{}", 1, 1297, 898), (" {} ", 0, 1500, 1196),
+                                          ("script({})", 2, 1031, 638)]:
+            text = "$" + outer.format("mat(delim:#none,1,2;3,4)") + "$"
+            with self.subTest(text=text):
+                ink, w, end, *_ = shape(text)
+                self.assertEqual(end, 0)
+                self.assertEqual([g for g, _, _ in ink], [f"g{size}_n{i}" for i in range(1, 5)])
+                self.assertAlmostEqual(w, width, delta=35)
+                self.assertAlmostEqual(ink[0][2] - ink[2][2], pitch, delta=35)
+        ys = [y for g, _, y in shape("$vec(x,y,z)$")[0] if g.startswith("g1_")]
+        self.assertEqual(len(ys), 3)
+        self.assertEqual(ys[0] - ys[1], ys[1] - ys[2])
 
     def test_layout_returns_to_baseline(self):
         rng = random.Random(43)

@@ -8,7 +8,7 @@ TypFont is an experimental OpenType font for a subset of [Typst math](https://ty
 
 [Try the live playground](https://mihir-null.github.io/TypFont/) · [Download fonts and licenses](https://mihir-null.github.io/TypFont/typfont.zip) · [Download the offline playground](https://mihir-null.github.io/TypFont/typfont-demo.zip) · [Compare with Typst](https://mihir-null.github.io/TypFont/comparison.png)
 
-These links follow the latest tested Pages build. The [v0.2.0 release](https://github.com/Mihir-Null/TypFont/releases/tag/v0.2.0) is the stable snapshot before aligned rows and expanded accents.
+These links follow the latest tested Pages build. The [v0.3.0 release](https://github.com/Mihir-Null/TypFont/releases/tag/v0.3.0) includes aligned rows, expanded accents, and a smaller, faster font.
 
 ![TypFont rendering the quadratic formula above the original Typst source](docs/editor.png)
 

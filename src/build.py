@@ -1816,7 +1816,7 @@ def main(out="dist/typfont"):
     fb.setupHorizontalMetrics(metricsH)
     fb.setupHorizontalHeader(ascent=1050, descent=-550)
     fb.setupNameTable({"familyName": "TypFont", "styleName": "Regular", "psName": "TypFont-Regular", "fullName": "TypFont",
-                       "uniqueFontIdentifier": "TypFont 0.3 dev", "version": "Version 0.300 dev",
+                       "uniqueFontIdentifier": "TypFont 0.3", "version": "Version 0.300",
                        "copyright": "Derived from New Computer Modern (Antonis Tsolomitis) and Latin Modern (B. Jackowski and J. M. Nowacki).",
                        "description": "Typst math in OpenType. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). Modified outlines and new math shaping rules. See NOTICE.md at https://github.com/Mihir-Null/TypFont.",
                        "licenseDescription": "Outlines from New Computer Modern and Latin Modern. This font is released under the GUST Font License.",

@@ -4,22 +4,30 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import monotonic, sleep
+from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZipFile
 
 from playwright.sync_api import sync_playwright
+
+from shape import face, shape
 
 
 def check_downloads():
     expected = {"LICENSE", "GUST-FONT-LICENSE.txt", "LPPL-1.3c.txt", "NOTICE.md",
                 "typfont.woff2", "typfont.otf", "README.md"}
     with ZipFile("dist/typfont.zip") as archive:
-        assert expected | {"src/build.py", "src/frontend.py"} <= set(archive.namelist())
+        inputs = {"src/build.py", "src/frontend.py", "src/placement.py", "src/cm.json",
+                  "tests/test_placement.py", "tools/package.py", "tools/metrics.py",
+                  "docs/upstream.md", "Makefile", "uv.lock", "pyproject.toml", "site/shaping.js"}
+        assert expected | inputs <= set(archive.namelist())
+        for filename in ("typfont.otf", "typfont.woff2"):
+            assert archive.read(filename) == (Path("dist") / filename).read_bytes()
         assert archive.testzip() is None
     with ZipFile("dist/typfont-demo.zip") as archive:
-        assert expected | {"index.html", "style.css", "editor.js", "typfont.zip"} <= set(archive.namelist())
+        assert expected | {"index.html", "style.css", "editor.js", "shaping.js", "typfont.zip"} <= set(archive.namelist())
         assert archive.testzip() is None
         assert b64encode(archive.read("typfont.woff2")) in archive.read("style.css")
         assert archive.read("typfont.zip") == Path("dist/typfont.zip").read_bytes()
@@ -39,61 +47,179 @@ def check_finder(page):
     assert page.locator("#more").is_hidden()
 
 
+def check_ink(page):
+    """Detect engines that report correct advances but flatten all y offsets."""
+    page.evaluate("""() => {
+      const sample = document.createElement('div');
+      sample.id = 'ink';
+      sample.style.cssText = 'color:black;background:white;width:240px;text-align:center;font:100px/3 TypFont';
+      sample.textContent = '$a/b$';
+      document.body.append(sample);
+    }""")
+    ink = page.locator("#ink")
+    png = b64encode(ink.screenshot()).decode("ascii")
+    # Decode the screenshot in the browser, without a separate image library.
+    bands = page.evaluate("""async png => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      const w = canvas.width = image.width;
+      const h = canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, w, h).data;
+      const bands = [];
+      // Firefox rounds fractional screenshot edges outwards by a pixel.
+      for (let y = 1; y < h - 1; y++) {
+        let count = 0;
+        for (let x = 0; x < w; x++) count += pixels[4 * (w * y + x)] < 160;
+        if (!count) continue;
+        if (!bands.length || y > bands.at(-1).end + 1) bands.push({ start: y });
+        bands.at(-1).end = y;
+      }
+      return bands;
+    }""", png)
+    ink.evaluate("node => node.remove()")
+    if len(bands) == 1 and bands[0]["end"] - bands[0]["start"] < 80:
+        # WPE WebKit on Linux paints the fraction on one baseline. Expose
+        # editable source and a clear message in place of misleading math.
+        assert page.context.browser.browser_type.name == "webkit", bands
+        page.get_by_role("alert").filter(has_text="stacked symbols").wait_for()
+        assert page.locator("#typeset").is_disabled()
+        assert page.locator("#source").is_checked()
+        print("WebKit flattened vertical offsets. Verified the source-only fallback.")
+        return False
+    assert len(bands) == 3, bands  # numerator, bar, denominator
+    assert bands[1]["end"] - bands[1]["start"] < 8, bands
+    assert bands[2]["end"] - bands[0]["start"] > 85, bands
+    assert page.locator("#typeset").is_enabled()
+    return True
+
+
+def check_examples(page):
+    """Verify the shipped previews, including any generated shaping hints."""
+    examples = page.locator(".samples > div").evaluate_all("""samples => samples.map(card => {
+        const preview = card.querySelector('span');
+        preview.style.cssText = 'width:max-content;font-size:100px';
+        const width = (preview.querySelector('i') || preview).getBoundingClientRect().width;
+        preview.removeAttribute('style');
+        return [card.querySelector('code').textContent, width];
+    })""")
+    for source, width in examples:
+        expected = shape(source)[1] * 100 / face.upem
+        assert abs(width - expected) < 1, (source, width, expected)
+
+
+def check_sharing(page, url):
+    editor = page.locator("#formula")
+    value = '$\n α &= 1 + 2 \\\n β &= 3\n$'
+    editor.fill(value)
+    original_url = page.url
+    page.locator("#share").click()
+    page.get_by_role("status").filter(has_text="Link copied").wait_for()
+    link = page.evaluate("navigator.clipboard.readText()")
+    assert page.url == original_url and link.startswith(url + "#typst=")
+    assert unquote(urlsplit(link).fragment.split("=", 1)[1]) == value
+    # Test a fresh page load, not only same-page navigation.
+    other = page.context.new_page()
+    other.goto(link)
+    assert other.locator("#formula").input_value() == value
+    other.evaluate("document.fonts.ready")
+    assert other.locator(".joined-label").is_visible() == other.locator("#typeset").is_enabled()
+    other.goto(url + "#typst=%ZZ")
+    other.get_by_role("status").filter(has_text="invalid").wait_for()
+    assert other.locator("#formula").input_value() == value
+    other.goto(url + "#typst=" + "x" * 4097)
+    other.get_by_role("status").filter(has_text="too long").wait_for()
+    assert other.locator("#formula").input_value() == value
+    untrusted = '</textarea><svg id="injected" onload="window.executed = true"></svg>'
+    other.goto(url + "#typst=" + quote(untrusted, safe=""))
+    other.wait_for_function("text => document.querySelector('#formula').value === text", arg=untrusted)
+    assert other.locator("#mirror").text_content().removeprefix("\uFE0E") == untrusted
+    assert not other.locator("#injected").count()
+    assert not other.evaluate("window.executed")
+    other.close()
+
+
 def run(browser, url):
-    context = browser.new_context(permissions=["clipboard-read", "clipboard-write"],
-                                  viewport={"width": 1440, "height": 960})
+    name = browser.browser_type.name
+    native_clipboard = name == "chromium"
+    context = browser.new_context(viewport={"width": 1440, "height": 960})
+    if native_clipboard:
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+    else:
+        # Granting arbitrary clipboard reads is Chromium-specific in Playwright.
+        context.add_init_script("""{
+          let text;
+          Object.defineProperty(navigator, 'clipboard', { configurable: true,
+            value: { writeText: async s => { text = s; }, readText: async () => text }
+          });
+        }""")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
     page.evaluate("document.fonts.ready")
     assert page.evaluate("document.fonts.check('32px TypFont')")
+    supported = check_ink(page)
+    if supported:
+        check_examples(page)
+    split = page.locator("#editor.split").count() > 0
     editor = page.locator("#formula")
+    rendered = page.locator("#mirror") if split else editor
     default = editor.input_value()
     assert default.startswith("$x = ")
     for width in (1440, 900, 390, 320):
         page.set_viewport_size({"width": width, "height": 960})
         assert page.evaluate("document.body.scrollWidth <= innerWidth"), width
         assert editor.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), width
+        assert rendered.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), width
         if width in (1440, 390):
-            page.screenshot(path=f"dist/playground-{width}.png", full_page=True)
+            prefix = "" if name == "chromium" else f"{name}-"
+            page.screenshot(path=f"dist/{prefix}playground-{width}.png", full_page=True)
 
     page.set_viewport_size({"width": 1280, "height": 800})
+    if supported:
+        # A four-row matrix is taller than the editor's normal line box.
+        editor.fill("$mat(1,2;3,4;5,6;7,8)$")
+        assert rendered.evaluate("el => el.clientHeight >= 5 * parseFloat(getComputedStyle(el).fontSize)")
     # A stacked fraction without the final $ is wider. Compare the pixels of
     # a keyboard edit to a fresh render to detect stale incremental shaping.
     editor.fill("")
     editor.press_sequentially("$a/b")
     editor.blur()
-    incomplete = editor.screenshot()
+    incomplete = rendered.screenshot()
     editor.press("End")
     editor.press_sequentially("$")
     editor.blur()
-    complete = editor.screenshot()
+    complete = rendered.screenshot()
     assert editor.input_value() == "$a/b$"
     assert complete != incomplete
     editor.press("End")
     editor.press("Backspace")
     editor.blur()
-    assert editor.screenshot() == incomplete
+    assert rendered.screenshot() == incomplete
     editor.fill("$a/b$")
     editor.blur()
-    assert editor.screenshot() == complete
+    assert rendered.screenshot() == complete
 
     # Native copying, independent of the site's copy button.
-    editor.select_text()
-    editor.press("Control+c")
-    assert page.evaluate("navigator.clipboard.readText()") == "$a/b$"
+    if native_clipboard:
+        editor.select_text()
+        editor.press("Control+c")
+        assert page.evaluate("navigator.clipboard.readText()") == "$a/b$"
     page.get_by_text("Source", exact=True).click()
     assert editor.input_value() == "$a/b$"
     assert "TypFont" not in editor.evaluate("e => getComputedStyle(e).fontFamily")
     examples = page.locator(".samples > div").all()
-    assert len(examples) >= 12
+    assert len(examples) >= 15
     editor.fill("$x ∈ ℝ$")
     for sample in examples:
         sample.locator("button").click()
         value = sample.locator("code").inner_text()
-        assert editor.input_value() == value and page.locator("#typeset").is_checked()
-        assert page.locator("#mirror").inner_text() == value
+        assert editor.input_value() == value and page.locator("#typeset").is_checked() == supported
+        assert page.locator("#mirror").text_content().removeprefix("\uFE0E") == value
     page.locator("#copy").click()
     page.wait_for_function("document.querySelector('[role=status]').textContent === 'Source copied'")
     assert page.evaluate("navigator.clipboard.readText()") == editor.input_value()
@@ -113,20 +239,28 @@ def run(browser, url):
     original = r"$ 2 x + 1 &= 5 \ x &= 2 $"
     editor.fill(block)
     assert page.locator("#source").is_checked()
-    assert page.locator("#mirror").text_content() == original
-    assert page.locator(".joined-label").is_visible()
+    assert page.locator("#mirror").text_content().removeprefix("\uFE0E") == original
+    assert page.locator(".joined-label").is_visible() == supported
     page.locator("#copy").click()
     page.wait_for_function("document.querySelector('[role=status]').textContent === 'Source copied'")
     assert page.evaluate("navigator.clipboard.readText()") == block
     page.get_by_role("button", name="Try aligned steps").click()
     assert editor.input_value() == original
-    assert page.locator("#typeset").is_checked()
+    assert page.locator("#typeset").is_checked() == supported
     assert page.locator(".joined-label").is_hidden()
     page.locator("#restore").click()
     assert editor.input_value() == block
     for text in ('$"two\nlines"$', "$a$\n$b$"):
         editor.fill(text)
-        assert page.locator("#mirror").text_content() == text
+        assert page.locator("#mirror").inner_text().replace("\uFE0E", "") == text
+    check_sharing(page, url)
+    # Simulate a browser denying clipboard access. Both fallbacks must
+    # select clean text for the browser's own Copy command.
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+    page.locator("#share").click()
+    assert page.locator("#link-field").input_value().startswith(url + "#typst=")
+    page.locator("#copy").click()
+    assert editor.evaluate("el => !el.selectionStart && el.selectionEnd === el.value.length")
     assert not errors, errors
     context.close()
 
@@ -134,17 +268,27 @@ def run(browser, url):
     with TemporaryDirectory() as folder, ZipFile("dist/typfont-demo.zip") as archive:
         archive.extractall(folder)
         local = browser.new_page()
+        requests = []
+        local.on("request", lambda request: requests.append(request.url))
         local.goto((Path(folder) / "index.html").as_uri())
         local.evaluate("document.fonts.ready")
         assert local.evaluate("document.fonts.check('32px TypFont')")
+        assert local.locator("#share").is_hidden()
         check_finder(local)
+        assert all(urlsplit(request).scheme in {"file", "data"} for request in requests), requests
         local.close()
 
     # In a no-script page, verify real shaping rather than mere font loading.
     raw = browser.new_page(java_script_enabled=False)
+    # Firefox suppresses promise continuations when scripts are disabled.
+    # Poll synchronously while the browser decodes the downloaded font.
     raw.goto(url)
-    width, plain = raw.evaluate("""async () => {
-      await document.fonts.ready;
+    deadline = monotonic() + 30
+    while not raw.evaluate("document.fonts.check('40px TypFont')"):
+        if monotonic() > deadline:
+            raise AssertionError("Font did not load on the no-script page")
+        sleep(0.1)
+    width, plain = raw.evaluate("""() => {
       const ctx = document.createElement('canvas').getContext('2d');
       ctx.font = '40px TypFont';
       return ['$a/b$', '$a/b'].map(s => ctx.measureText(s).width);
@@ -159,6 +303,10 @@ def run(browser, url):
         (r"$ a &= 1 \ b &= 2 $", r"$ a&=1 \ b&=2 $"),
         ("$hat(a+b)$", "$accent(a+b, hat)$"),
     ]
+    # In engines that size multi-word runs from source, exercise the
+    # adapted preview instead of expecting raw DOM measurements to match.
+    if split or not supported:
+        pairs = [("$a/b$", "$frac(a,b)$"), ("$x^2$", "$x^(2)$")]
     widths = raw.evaluate("""pairs => {
         const probe = document.querySelector('.samples span');
         probe.style.width = 'max-content';
@@ -199,10 +347,16 @@ if __name__ == "__main__":
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(
-                    executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
-                run(browser, f"http://127.0.0.1:{server.server_port}/")
-                print(f"Playground passed in Chromium {browser.version}")
-                browser.close()
+                for name in os.getenv("BROWSERS", "chromium").split(","):
+                    name = name.strip()
+                    if name not in {"chromium", "webkit", "firefox"}:
+                        raise ValueError(f"Unknown browser {name!r}")
+                    executable = os.getenv("CHROMIUM") if name == "chromium" else None
+                    browser = playwright[name].launch(executable_path=executable)
+                    try:
+                        run(browser, f"http://127.0.0.1:{server.server_port}/")
+                        print(f"Playground passed in {name} {browser.version}")
+                    finally:
+                        browser.close()
         finally:
             server.shutdown()

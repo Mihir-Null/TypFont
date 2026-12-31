@@ -8,6 +8,7 @@
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="preload" as="font" type="font/woff2" href="./typfont.woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
+  <script src="./shaping.js" defer></script>
   <script src="./editor.js" defer></script>
 </head>
 <body>
@@ -50,7 +51,7 @@
             <textarea id="formula" rows="1" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="hint">$x = (-b plus.minus sqrt(b^2 - 4 a c))/(2 a)$</textarea>
           </div>
           <div class="readout" hidden>
-            <code id="mirror" aria-hidden="true"></code>
+            <code id="mirror" aria-hidden="true" tabindex="-1"></code>
             <button id="copy" type="button" aria-label="Copy source" title="Copy source">
               <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"/><path d="M12 4v-.5A1.5 1.5 0 0 0 10.5 2h-7A1.5 1.5 0 0 0 2 3.5v8A1.5 1.5 0 0 0 3.5 13H4"/></svg>
             </button>
@@ -61,17 +62,22 @@
         <div class="tip">
           <span id="hint">Type math between <code>$</code> signs or try <code>*bold*</code>.</span>
           <div class="actions">
+            <button id="share" type="button" title="Copy a link that includes your source" hidden>
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M8 6l2-2a4.25 4.25 0 0 1 6 6l-2 2M12 14l-2 2a4.25 4.25 0 0 1-6-6l2-2M7.5 12.5l5-5"/></svg>
+              Copy link
+            </button>
             <button id="restore" type="button" hidden>Restore draft</button>
             <button id="reset" type="button" hidden>Reset</button>
           </div>
         </div>
+        <input id="link-field" aria-label="Link containing the source" type="text" readonly hidden>
       </div>
     </section>
 
     <section id="examples">
       <div class="heading">
         <h2>Examples</h2>
-        <p hidden>Select an example to try it in the editor.</p>
+        <p hidden>Choose Try to load an example, or select its source to copy it.</p>
       </div>
       <div class="samples">
         <div><h3>Fractions &amp; roots</h3><span aria-hidden="true">$(a+b)/sqrt(c)$</span><code>$(a+b)/sqrt(c)$</code></div>
@@ -86,6 +92,9 @@
         <div><h3>Aligned steps</h3><span aria-hidden="true">$ 2 x + 1 &amp;= 5 \ x &amp;= 2 $</span><code>$ 2 x + 1 &amp;= 5 \ x &amp;= 2 $</code></div>
         <div><h3>Brace labels</h3><span aria-hidden="true">$underbrace(a+b+c, "sum")$</span><code>$underbrace(a+b+c, "sum")$</code></div>
         <div><h3>Wide accents</h3><span aria-hidden="true">$hat(a+b) + tilde(x+y)$</span><code>$hat(a+b) + tilde(x+y)$</code></div>
+        <div><h3>Set notation</h3><span aria-hidden="true">$lr(\{x mid(|) x/2 \})$</span><code>$lr(\{x mid(|) x/2 \})$</code></div>
+        <div><h3>Reversed cases</h3><span aria-hidden="true">$cases(reverse: #true,x,y)$</span><code>$cases(reverse: #true,x,y)$</code></div>
+        <div><h3>Vectors</h3><span aria-hidden="true">$vec(x,y,delim: chevron)$</span><code>$vec(x,y,delim: chevron)$</code></div>
       </div>
       <details id="symbols" hidden>
         <summary>Find a symbol</summary>
@@ -106,7 +115,7 @@
           <h3>On your computer</h3>
           <p>Open <a download href="./typfont.otf">typfont.otf</a> and choose Install. In an app that supports OpenType shaping, select TypFont and type <code>$a/b$</code>. The closing dollar sign stacks the fraction.</p>
           <p>Keep the source on one line and leave ligatures enabled. To stack steps, type a backslash followed by a space. Put <code>&amp;</code> before each equals sign to line them up. Allow extra line height for tall equations.</p>
-          <p>The playground also previews a single equation pasted across multiple lines. Copy keeps the original line breaks.</p>
+          <p>The playground can preview one equation pasted across multiple lines. Copy source keeps your line breaks. On the web, Copy link puts your text in the URL after <code>#</code>. Anyone with the link can read it.</p>
         </div>
         <div>
           <h3>On your website</h3>
@@ -119,14 +128,17 @@
 textarea {
   font: 24px/3 TypFont, serif;
   text-rendering: geometricPrecision;
+  white-space: pre;
 }</code></pre>
+          <p>Some browsers measure the source width or stop shaping complex expressions early. When needed, the playground separates the preview from the editable text to keep your source intact.</p>
         </div>
       </div>
     </section>
     <section class="about">
       <h2>How it works</h2>
       <div>
-        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. Screen readers receive the Typst source. You can switch fonts to see the source, and the math works even with JavaScript turned off.</p>
+        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. Switch fonts to see the source. The math works even with JavaScript turned off.</p>
+        <p>Screen readers receive the Typst source. When publishing math, provide a description or semantic markup such as <a href="https://developer.mozilla.org/en-US/docs/Web/MathML">MathML</a>.</p>
         <p>The font recognizes <a href="https://github.com/Mihir-Null/TypFont#readme">a subset of Typst math and text markup</a>. It cannot run Typst code, import packages, or lay out a document. Results depend on how your app shapes text.</p>
       </div>
     </section>

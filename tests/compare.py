@@ -3,8 +3,8 @@ import base64
 from html import escape
 import os
 from pathlib import Path
-import shutil
 
+from shape import shape
 from playwright.sync_api import sync_playwright
 import typst
 
@@ -40,6 +40,19 @@ EXAMPLES = (
     "$hat(a+b) + tilde(x+y)$",
     "$arrow.l(x) + arrow.l.r(y)$",
     "$accent(x, harpoon)$",
+    "$root(3,x/y)$",
+    "$integral.double + integral.triple$",
+    "$lr(|a/b|)$",
+    "$lr([0,1))$",
+    r"$lr(\{x mid(|) x/2 \})$",
+    "$round(a/b)$",
+    "$vec(x,y,delim: bracket)$",
+    "$vec(x,y,delim: chevron)$",
+    "$ mat(1,2;3,4) $",
+    "$mat(delim: #none,1,2;3,4)$",
+    "$cases(reverse: #true,x,y)$",
+    r"$a\/b$",
+    r'$"speed in" upright(m) \/ upright(s)$',
 )
 
 
@@ -81,7 +94,7 @@ def main():
     rows = "".join(row(source) for source in EXAMPLES)
     output = DIST / "comparison.png"
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
+        browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM"))
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         page.set_content(f"""<!doctype html><meta charset="utf-8">
             <style>
@@ -94,11 +107,22 @@ def main():
             <main><b class="left">Source</b><b>TypFont in Chromium</b><b>Typst reference</b>
             {rows}</main>""")
         # Fail on a rejected font or broken image instead of recording fallback glyphs.
-        page.evaluate("""async () => {
+        page.add_script_tag(path="site/shaping.js")
+        widths = page.evaluate("""async () => {
             const fonts = await document.fonts.load("32px TypFont");
             if (!fonts.length) throw Error("TypFont did not load");
             await Promise.all(Array.from(document.images, image => image.decode()));
+            const pad = TypFontPreview.padding();
+            return Array.from(document.querySelectorAll(".test"), el => {
+                const span = document.createElement("span");
+                span.textContent = el.textContent + pad;
+                el.replaceChildren(span);
+                return span.getBoundingClientRect().width;
+            });
         }""")
+        for source, width in zip(EXAMPLES, widths, strict=True):
+            expected = shape(source)[1] * 32 / 1000
+            assert abs(width - expected) < 1, (source, width, expected)
         page.screenshot(path=output, full_page=True)
         browser.close()
     print(f"Saved {len(EXAMPLES)} comparisons to {output}")

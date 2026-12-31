@@ -25,13 +25,13 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - run: uv sync --frozen
       - run: make test
-      - name: Compare size and shaping latency with v0.3.0
+      - name: Compare size and shaping latency with v1.0.0
         if: github.repository == 'Mihir-Null/TypFont' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          gh release download v0.3.0 --pattern 'typfont.otf' --pattern 'typfont.woff2' --dir "$RUNNER_TEMP/baseline"
+          gh release download v1.0.0 --pattern 'typfont.otf' --pattern 'typfont.woff2' --dir "$RUNNER_TEMP/baseline"
           uv run --frozen tests/benchmark.py "$RUNNER_TEMP/baseline" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run --frozen playwright install --with-deps chromium firefox webkit
       - name: Test native Linux shaping
@@ -45,8 +45,11 @@ jobs:
         with:
           name: typfont
           path: |
-            dist/typfont.otf
-            dist/typfont.woff2
+            dist/typfont*.otf
+            dist/typfont*.woff2
+            dist/typfont-custom.html
+            dist/variants.png
+            dist/fidelity.json
             dist/typfont.zip
             dist/typfont-demo.zip
             dist/comparison.png
@@ -54,7 +57,7 @@ jobs:
         id: manifest
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.has_pages
         run: |
-          cp dist/{typfont-demo.zip,comparison.png} _site/
+          cp dist/{typfont-demo.zip,comparison.png,variants.png,fidelity.json} _site/
           cd _site
           {
             echo 'files<<EOF'
@@ -125,16 +128,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png > SHA256SUMS
+          files=(typfont*.otf typfont*.woff2 typfont.zip typfont-demo.zip typfont-custom.html
+                 comparison.png variants.png fidelity.json)
+          sha256sum "${files[@]}" > SHA256SUMS
           notes="docs/releases/$GITHUB_REF_NAME.md"
           if test -f "$notes"; then
             options=(--notes-file "$notes")
           else
-            options=(--generate-notes --notes "Start with typfont.zip for fonts, source and licenses. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). MIT code and GUST Font License fonts.")
+            options=(--generate-notes --notes "Start with typfont.zip for fonts, source and licenses. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). MIT code. See NOTICE.md for the font licenses.")
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
             --title "TypFont ${GITHUB_REF_NAME#v}" "${options[@]}" \
-            typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png SHA256SUMS
+            "${files[@]}" SHA256SUMS
       - name: Verify the published downloads
         env:
           GH_TOKEN: ${{ github.token }}

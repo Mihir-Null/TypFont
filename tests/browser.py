@@ -10,26 +10,33 @@ from time import monotonic, sleep
 from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZipFile
 
+import uharfbuzz as hb
 from playwright.sync_api import sync_playwright
 
 from shape import face, shape
 
 
+FONTS = {"libertinus": "typfont", "classic": "typfont-classic",
+         "inter": "typfont-inter", "jetbrains-mono": "typfont-jetbrains-mono"}
+
+
 def check_downloads():
-    expected = {"LICENSE", "GUST-FONT-LICENSE.txt", "LPPL-1.3c.txt", "NOTICE.md",
-                "typfont.woff2", "typfont.otf", "README.md"}
+    filenames = {f"{stem}.{ext}" for stem in FONTS.values() for ext in ("otf", "woff2")}
+    expected = {"LICENSE", "GUST-FONT-LICENSE.txt", "LPPL-1.3c.txt", "NOTICE.md", "README.md"} | filenames
     with ZipFile("dist/typfont.zip") as archive:
         inputs = {"src/build.py", "src/frontend.py", "src/placement.py", "src/cm.json",
                   "tests/test_placement.py", "tools/package.py", "tools/metrics.py",
                   "docs/upstream.md", "Makefile", "uv.lock", "pyproject.toml", "site/shaping.js"}
         assert expected | inputs <= set(archive.namelist())
-        for filename in ("typfont.otf", "typfont.woff2"):
+        for filename in filenames:
             assert archive.read(filename) == (Path("dist") / filename).read_bytes()
         assert archive.testzip() is None
     with ZipFile("dist/typfont-demo.zip") as archive:
         assert expected | {"index.html", "style.css", "editor.js", "shaping.js", "typfont.zip"} <= set(archive.namelist())
         assert archive.testzip() is None
-        assert b64encode(archive.read("typfont.woff2")) in archive.read("style.css")
+        css = archive.read("style.css")
+        for stem in FONTS.values():
+            assert b64encode(archive.read(stem + ".woff2")) in css
         assert archive.read("typfont.zip") == Path("dist/typfont.zip").read_bytes()
 
 
@@ -142,6 +149,92 @@ def check_sharing(page, url):
     other.close()
 
 
+def check_families(page, url, supported):
+    """Compare actual WOFF2 advances against each desktop sibling."""
+    select = page.get_by_role("combobox", name="Base font")
+    editor = page.locator("#formula")
+    assert select.input_value() == "libertinus"
+    assert page.locator("#compare").is_hidden()
+
+    # Preserve the original text, selection and all rendered examples.
+    initial = "A *bold* and _italic_ word"
+    editor.fill(initial)
+    editor.evaluate("el => el.setSelectionRange(2, 8)")
+    select.select_option("inter")
+    page.wait_for_selector('#editor[aria-busy="false"]')
+    assert editor.input_value() == initial
+    assert editor.evaluate("el => [el.selectionStart, el.selectionEnd]") == [2, 8]
+    assert "TypFontInter" in page.locator(".samples span").first.evaluate("el => getComputedStyle(el).fontFamily")
+    assert page.locator("#desktop").get_attribute("href") == "./typfont-inter.otf"
+    assert page.locator("#web").get_attribute("href") == "./typfont-inter.woff2"
+    assert page.locator("#web-file").inner_text() == "typfont-inter.woff2"
+    assert page.locator("#installed-family").inner_text() == "TypFont Inter"
+
+    page.locator("#compare-toggle").click()
+    assert page.locator("#compare-toggle").get_attribute("aria-expanded") == "true"
+    assert page.locator("#compare-title").evaluate("el => el === document.activeElement")
+    page.locator("#specimens .rendering").nth(3).wait_for()
+    page.wait_for_selector("#specimens .rendering[hidden]", state="detached")
+    assert page.locator('#specimens article[data-variant="inter"] button').is_disabled()
+    text = "Rate $a/b$"
+    editor.fill(text)
+    for variant, stem in FONTS.items():
+        card = page.locator(f'article[data-variant="{variant}"]')
+        if not supported:
+            assert card.locator(".comparison-ink").is_hidden()
+            assert card.locator(".specimen").is_visible()
+            continue
+        ink = card.locator(".comparison-ink")
+        assert ink.text_content().removeprefix("\uFE0E") == text
+        font = hb.Font(hb.Face(hb.Blob.from_file_path(f"dist/{stem}.otf")))
+        for element in (ink, card.locator(".specimen")):
+            value = element.text_content().removeprefix("\uFE0E")
+            buf = hb.Buffer()
+            buf.add_str(value)
+            buf.guess_segment_properties()
+            hb.shape(font, buf)
+            advance = sum(p.x_advance for p in buf.glyph_positions) * 100 / font.face.upem
+            width = element.evaluate("""el => {
+              const original = el.style.cssText;
+              el.style.cssText = 'width:max-content;font-size:100px';
+              const w = (el.querySelector('i') || el).getBoundingClientRect().width;
+              el.style.cssText = original;
+              return w;
+            }""")
+            assert abs(advance - width) < 1, (variant, value, width, advance)
+    page.set_viewport_size({"width": 320, "height": 720})
+    assert page.evaluate("document.body.scrollWidth <= innerWidth")
+    page.locator('[data-variant="jetbrains-mono"] button').click()
+    page.wait_for_selector('#editor[aria-busy="false"]')
+    assert select.input_value() == "jetbrains-mono"
+    assert editor.input_value() == text
+    assert page.locator("#web-file").inner_text() == "typfont-jetbrains-mono.woff2"
+    page.locator("#close-compare").click()
+    assert page.locator("#compare").is_hidden()
+    assert page.locator("#compare-toggle").get_attribute("aria-expanded") == "false"
+    assert page.locator("#compare-toggle").evaluate("el => el === document.activeElement")
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    # Ampersands inside the source cannot change the selected family.
+    text = 'A &font=classic $x^2$'
+    editor.fill(text)
+    page.locator("#share").click()
+    page.get_by_role("status").filter(has_text="Link copied").wait_for()
+    link = page.evaluate("navigator.clipboard.readText()")
+    assert link == url + "#typst=" + quote(text, safe="") + "&font=jetbrains-mono"
+    other = page.context.new_page()
+    other.goto(link)
+    other.wait_for_selector('#editor[aria-busy="false"]')
+    assert other.locator("#variant").input_value() == "jetbrains-mono"
+    assert other.locator("#formula").input_value() == text
+    other.goto(url + "#typst=ignored&font=unknown")
+    other.get_by_role("status").filter(has_text="unknown font").wait_for()
+    assert other.locator("#formula").input_value() == text
+    other.close()
+    select.select_option("libertinus")
+    page.wait_for_selector('#editor[aria-busy="false"]')
+
+
 def run(browser, url):
     name = browser.browser_type.name
     native_clipboard = name == "chromium"
@@ -159,8 +252,13 @@ def run(browser, url):
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    font_requests = []
+    page.on("request", lambda request: font_requests.append(request.url)
+            if request.resource_type == "font" else None)
     page.goto(url)
+    page.wait_for_selector('#editor[aria-busy="false"]')
     page.evaluate("document.fonts.ready")
+    assert set(font_requests) == {url + "typfont.woff2"}, font_requests
     assert page.evaluate("document.fonts.check('32px TypFont')")
     supported = check_ink(page)
     if supported:
@@ -254,6 +352,7 @@ def run(browser, url):
         editor.fill(text)
         assert page.locator("#mirror").inner_text().replace("\uFE0E", "") == text
     check_sharing(page, url)
+    check_families(page, url, supported)
     # Simulate a browser denying clipboard access. Both fallbacks must
     # select clean text for the browser's own Copy command.
     page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
@@ -274,6 +373,13 @@ def run(browser, url):
         local.evaluate("document.fonts.ready")
         assert local.evaluate("document.fonts.check('32px TypFont')")
         assert local.locator("#share").is_hidden()
+        local.locator("#variant").select_option("classic")
+        local.wait_for_selector('#editor[aria-busy="false"]')
+        assert local.evaluate("document.fonts.check('32px TypFontClassic')")
+        assert local.locator("#desktop").get_attribute("href") == "./typfont-classic.otf"
+        local.locator("#compare-toggle").click()
+        local.wait_for_selector("#specimens .rendering[hidden]", state="detached")
+        assert local.locator("#specimens .rendering:visible").count() == len(FONTS)
         check_finder(local)
         assert all(urlsplit(request).scheme in {"file", "data"} for request in requests), requests
         local.close()
@@ -338,6 +444,10 @@ def run(browser, url):
     blocked.get_by_role("button", name="Try scripts").click()
     assert blocked.locator("#formula").input_value() == "$x_i^2$"
     assert blocked.locator("#source").is_checked()
+    blocked.locator("#variant").select_option("classic")
+    blocked.wait_for_selector('#editor[aria-busy="false"]')
+    assert blocked.locator("#typeset").is_enabled() == supported
+    assert blocked.locator("#formula").input_value() == "$x_i^2$"
     blocked.close()
 
 

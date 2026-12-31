@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TypFont — An OpenType font for Typst math</title>
+  <title>TypFont — OpenType fonts for Typst math</title>
   <meta name="description" content="Type Typst equations in a text box, watch them take shape, and copy the original source. Try TypFont and download the desktop and web fonts.">
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="preload" as="font" type="font/woff2" href="./typfont.woff2" crossorigin>
@@ -16,6 +16,7 @@
     <a href="./" class="brand"><img src="./mark.svg" width="34" height="34" alt="">TypFont</a>
     <nav aria-label="Main">
       <a href="#examples">Examples</a>
+      <a class="nav-custom" href="./custom.html">Custom</a>
       <a href="#install">Install</a>
       <a href="https://github.com/Mihir-Null/TypFont">GitHub
         <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M4 3h9v9"/></svg>
@@ -27,7 +28,7 @@
     <section class="intro" aria-labelledby="title">
       <div>
         <h1 id="title">Type math.<br><em>Keep the source.</em></h1>
-        <p>An OpenType font that renders Typst math as you type. Copy a formula to get the original text.</p>
+        <p>Render Typst math as you type in any of four OpenType fonts. Copy a formula to get its original source.</p>
         <div class="download">
           <a class="primary" href="./typfont.zip" download>
             <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>
@@ -46,6 +47,22 @@
               <label><input type="radio" name="display" id="typeset" checked><span>Typeset</span></label>
               <label><input type="radio" name="display" id="source"><span>Source</span></label>
             </div>
+          </div>
+          <div class="family-controls" hidden>
+            <div class="family-choice">
+              <label for="variant">Base font</label>
+              <select id="variant">
+                <option value="libertinus" data-family="TypFont" data-file="typfont">Libertinus</option>
+                <option value="classic" data-family="TypFontClassic" data-file="typfont-classic">Classic</option>
+                <option value="inter" data-family="TypFontInter" data-file="typfont-inter">Inter</option>
+                <option value="jetbrains-mono" data-family="TypFontJetBrainsMono" data-file="typfont-jetbrains-mono">JetBrains Mono</option>
+              </select>
+              <span class="face-mark" aria-hidden="true">Aa</span>
+            </div>
+            <button type="button" id="compare-toggle" aria-controls="compare" aria-expanded="false">
+              <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="2" y="3" width="6" height="14" rx="1"/><rect x="12" y="3" width="6" height="14" rx="1"/></svg>
+              <span>Compare all</span>
+            </button>
           </div>
           <div class="paper">
             <textarea id="formula" rows="1" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="hint">$x = (-b plus.minus sqrt(b^2 - 4 a c))/(2 a)$</textarea>
@@ -72,6 +89,28 @@
         </div>
         <input id="link-field" aria-label="Link containing the source" type="text" readonly hidden>
       </div>
+    </section>
+
+    <section id="compare" aria-labelledby="compare-title" hidden>
+      <div class="heading">
+        <h2 id="compare-title" tabindex="-1">Compare variants</h2>
+        <button type="button" id="close-compare">Close comparison</button>
+      </div>
+      <p>Compare the same styled sentence and your <a href="#formula">live editor</a> text in every family.</p>
+      <div id="specimens"></div>
+      <template id="specimen-template">
+        <article>
+          <div class="specimen-title">
+            <h3></h3>
+            <button type="button"></button>
+          </div>
+          <p class="loading">Loading font…</p>
+          <div class="rendering" hidden>
+            <p class="specimen">The *value* of _x_ is &#96;42&#96;.</p>
+            <div class="comparison-ink" aria-hidden="true"></div>
+          </div>
+        </article>
+      </template>
     </section>
 
     <section id="examples">
@@ -113,16 +152,17 @@
       <div class="usage">
         <div>
           <h3>On your computer</h3>
-          <p>Open <a download href="./typfont.otf">typfont.otf</a> and choose Install. In an app that supports OpenType shaping, select TypFont and type <code>$a/b$</code>. The closing dollar sign stacks the fraction.</p>
+          <p>Open <a id="desktop" download href="./typfont.otf">typfont.otf</a> and choose Install. In an app that supports OpenType shaping, select <strong id="installed-family">TypFont Libertinus</strong> and type <code>$a/b$</code>. The closing dollar sign stacks the fraction.</p>
+          <p>Choose a <a href="#variant">base font</a> in the editor to update both download links. The <a href="https://github.com/Mihir-Null/TypFont/releases/latest">latest release</a> has all four families.</p>
           <p>Keep the source on one line and leave ligatures enabled. To stack steps, type a backslash followed by a space. Put <code>&amp;</code> before each equals sign to line them up. Allow extra line height for tall equations.</p>
           <p>The playground can preview one equation pasted across multiple lines. Copy source keeps your line breaks. On the web, Copy link puts your text in the URL after <code>#</code>. Anyone with the link can read it.</p>
         </div>
         <div>
           <h3>On your website</h3>
-          <p>Save <a download href="./typfont.woff2">typfont.woff2</a> next to your stylesheet. Apply the font directly to an editable field.</p>
+          <p>Save <a id="web" download href="./typfont.woff2">typfont.woff2</a> next to your stylesheet. Apply the font directly to an editable field.</p>
           <pre><code>@font-face {
   font-family: TypFont;
-  src: url("./typfont.woff2") format("woff2");
+  src: url("./<span id="web-file">typfont.woff2</span>") format("woff2");
 }
 
 textarea {
@@ -132,6 +172,12 @@ textarea {
 }</code></pre>
           <p>Some browsers measure the source width or stop shaping complex expressions early. When needed, the playground separates the preview from the editable text to keep your source intact.</p>
         </div>
+      </div>
+    </section>
+    <section class="about">
+      <h2>TypFont Custom</h2>
+      <div>
+        <p>Bring your own typeface to the <a href="./custom.html">browser generator</a> or <a href="https://github.com/Mihir-Null/TypFont/blob/main/docs/custom.md">build a font locally</a> with the command line. Check that your license allows modification before you start.</p>
       </div>
     </section>
     <section class="about">
@@ -147,8 +193,7 @@ textarea {
   <footer class="wrap">
     <p>TypFont builds on <a href="https://github.com/theblazehen/texfont">TexFont</a> by Jasmin Le Roux (theblazehen).</p>
     <p><a href="https://github.com/Mihir-Null/TypFont/blob/main/LICENSE">MIT code</a>
-      <a href="./GUST-FONT-LICENSE.txt">GUST Font License</a>
-      <a href="./NOTICE.md">Credits</a>
+      <a href="./NOTICE.md">Font licenses and credits</a>
     </p>
   </footer>
 </body>

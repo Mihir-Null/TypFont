@@ -8,16 +8,36 @@ We adapted the [TexFont source at 6275b4a](https://github.com/theblazehen/texfon
 
 For TypFont 1.0, we reviewed [TexFont through v2.0.0](https://github.com/theblazehen/texfont/tree/52778d4bea36003cf825ff27e2650d8ad2c769d5). We adapted its mark attachment and width accumulation, cluster handling, CFF outline sharing, matrix centering and browser measurements. Our [review of the changes](https://github.com/Mihir-Null/TypFont/blob/main/docs/upstream.md) explains where we used Typst’s own measurements and syntax.
 
-## Fonts
+## Font manifest
 
-The derived family **TypFont Regular** consists of `typfont.otf` and its web version `typfont.woff2`. Both are distributed under the [GUST Font License](https://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt), incorporating the LaTeX Project Public License version 1.3c or later. See GUST-FONT-LICENSE.txt and LPPL-1.3c.txt in the distribution or the repository's sources directory.
+The following families are independent TypFont adaptations. Each listed filename stem covers both `.otf` and `.woff2`. The [source manifest](https://github.com/Mihir-Null/TypFont/blob/main/sources/README.md) identifies every original file, version and license.
 
-The outlines come from the following projects. The links provide access to complete, unmodified distributions.
+| Family | Stem | Text and code | Generated font license |
+| --- | --- | --- | --- |
+| TypFont Libertinus | `typfont` | Libertinus Serif and DejaVu Sans Mono | SIL Open Font License 1.1 |
+| TypFont Classic | `typfont-classic` | Latin Modern Roman with New Computer Modern styles | GUST Font License |
+| TypFont Inter | `typfont-inter` | Inter and DejaVu Sans Mono | SIL Open Font License 1.1 |
+| TypFont JetBrains Mono | `typfont-jetbrains-mono` | JetBrains Mono | SIL Open Font License 1.1 |
 
-- [New Computer Modern](https://ctan.org/pkg/newcomputermodern) by Antonis Tsolomitis. We use NewCMMath-Regular, NewCM08-Regular, NewCM10-Bold, NewCM10-Italic, NewCMMono10-Regular and NewCMSans10-Regular.
-- [Latin Modern](https://ctan.org/pkg/lm) by Bogusław Jackowski and Janusz M. Nowacki on behalf of TeX users groups. We use lmroman10-regular and lmromancaps10-regular.
-- Both families build on Donald Knuth's Computer Modern.
+The original **TypFont Regular** in [v1.0.0](https://github.com/Mihir-Null/TypFont/releases/tag/v1.0.0) remains under the GUST Font License. Classic carries forward that design. The unqualified filenames now select Libertinus. The [licensing guide](https://github.com/Mihir-Null/TypFont/blob/main/docs/licenses.md) covers additional source notices and user-supplied fonts.
 
-We use selected outlines, rescale and combine them, adjust metrics, assemble delimiters and radicals, add rules and movement glyphs, and generate new character maps, naming and OpenType layout tables. The generated files have their own names. The [input fonts](https://github.com/Mihir-Null/TypFont/tree/main/sources) are unchanged.
+### Shared math and fallback outlines
 
-TypFont is maintained by the [TypFont contributors](https://github.com/Mihir-Null/TypFont). The [source and build instructions](https://github.com/Mihir-Null/TypFont) are available on GitHub. Please report issues with these files to the [TypFont issue tracker](https://github.com/Mihir-Null/TypFont/issues).
+All variants use **New Computer Modern Math**. Additional outlines for math, alternate alphabets and fallback characters come from the same sources as Classic. These source files are distributed under the [GUST Font License](https://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt), incorporating [LPPL 1.3c](https://www.latex-project.org/lppl/lppl-1-3c/) or later. Complete original distributions are available from CTAN.
+
+- [New Computer Modern](https://ctan.org/pkg/newcomputermodern) by Antonis Tsolomitis. TypFont uses NewCMMath-Regular, NewCM08-Regular, NewCM10-Bold, NewCM10-Italic, NewCMMono10-Regular and NewCMSans10-Regular.
+- [Latin Modern](https://ctan.org/pkg/lm), copyright 2003, 2009 Bogusław Jackowski and Janusz M. Nowacki on behalf of TeX users groups. TypFont uses lmroman10-regular and lmromancaps10-regular.
+- Both build on Donald Knuth’s Computer Modern.
+
+### Additional text designs
+
+- [Libertinus](https://github.com/alerque/libertinus/releases/tag/v7.051), copyright © 2012–2024 The Libertinus Project Authors, with Reserved Font Names “Linux Libertine”, “Biolinum” and “STIX Fonts”. SIL Open Font License 1.1.
+- [Inter](https://github.com/rsms/inter/releases/tag/v4.1), copyright (c) 2016 The Inter Project Authors. SIL Open Font License 1.1. Inter is a trademark of Rasmus Andersson.
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304), copyright 2020 The JetBrains Mono Project Authors. SIL Open Font License 1.1. JetBrains Mono is a trademark of JetBrains s.r.o.
+- [DejaVu Sans Mono](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37), copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of Bitstream, Inc. DejaVu changes are in the public domain. Imported Arev glyphs are copyright (c) 2006 by Tavmjong Bah. All Rights Reserved. See the [full permission notices](https://github.com/Mihir-Null/TypFont/blob/main/sources/dejavu/LICENSE.txt).
+
+### Changes and maintenance
+
+TypFont selects, transforms and combines outlines, adjusts metrics, assembles delimiters and radicals, adds rules and movement glyphs, and generates character maps, family names and OpenType layout tables. The configurable families replace text outlines and advances by style while retaining the shared math program. The [input font binaries](https://github.com/Mihir-Null/TypFont/tree/main/sources) are unchanged.
+
+The design names identify the source typefaces. Their authors and trademark owners do not sponsor, endorse or maintain TypFont. The [TypFont contributors](https://github.com/Mihir-Null/TypFont) maintain the derived families. See the [source and build instructions](https://github.com/Mihir-Null/TypFont) and report issues to the [TypFont issue tracker](https://github.com/Mihir-Null/TypFont/issues).

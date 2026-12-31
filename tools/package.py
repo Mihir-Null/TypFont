@@ -10,6 +10,8 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 sys.path.insert(0, str(Path("src").resolve()))
 from typst_symbols import symbol_index
+from browser_runtime import render
+from build import verify_sources
 
 
 class Archive(ZipFile):
@@ -23,7 +25,14 @@ class Archive(ZipFile):
 
 out = Path("dist")
 site = Path("_site")
-fonts = [out / name for name in ("typfont.otf", "typfont.woff2")]
+verify_sources()
+stems = ("typfont", "typfont-classic", "typfont-inter", "typfont-jetbrains-mono")
+fonts = [out / f"{stem}.{ext}" for stem in stems for ext in ("otf", "woff2")]
+custom = out / "typfont-custom.html"
+custom.write_text(Path("site/custom.html").read_text()
+                  .replace("/* shaping probe */", Path("site/shaping.js").read_text())
+                  .replace("<!-- runtime -->", render()))
+licenses = {f"{p.parent.name}-{p.name}": p for p in sorted(Path("sources").glob("*/*.txt"))}
 docs = [Path(name) for name in ("README.md", "LICENSE", "NOTICE.md",
                                 "sources/GUST-FONT-LICENSE.txt", "sources/LPPL-1.3c.txt")]
 bundle = out / "typfont.zip"
@@ -32,23 +41,30 @@ with Archive(bundle, "w", ZIP_DEFLATED) as archive:
         archive.add(path, path.name)
     # Include the inputs to the font build as well as the installation files.
     for pattern in ("src/*.py", "src/*.json", "sources/*/*.otf", "sources/README.md",
-                    "sources/*.txt", "docs/editor.png", "docs/*.md", "docs/releases/*.md",
+                    "sources/*.txt", "sources/*/*.txt", "sources/*/*.ttf", "sources/SHA256SUMS",
+                    "examples/*.toml", "tools/*.js", "docs/editor.png", "docs/*.md", "docs/releases/*.md",
                     "tools/*.py", "tests/*.py", "site/*.html", "site/*.css", "site/*.js",
                     "site/*.svg", "Makefile", "pyproject.toml", "uv.lock"):
         for path in sorted(Path(".").glob(pattern)):
             archive.add(path)
 
 # Copy a known list of files. Keep unrelated local files out of the demo zip.
-assets = sorted(p for p in Path("site").iterdir() if p.suffix in {".html", ".js", ".css", ".svg"})
+assets = sorted(p for p in Path("site").iterdir() if p.name != "custom.html" and p.suffix in {".html", ".js", ".css", ".svg"})
 site.mkdir(exist_ok=True)
 with Archive(out / "typfont-demo.zip", "w", ZIP_DEFLATED) as archive:
+    for name, path in {**licenses, "custom.html": custom}.items():
+        shutil.copyfile(path, site / name)
+        archive.add(path, name)
     for path in assets + fonts + docs + [bundle]:
         shutil.copyfile(path, site / path.name)
         if path.name == "style.css":
             # Some browsers restrict font requests between file: URLs.
             # Only the offline stylesheet needs a self-contained font.
-            encoded = b64encode(fonts[1].read_bytes()).decode("ascii")
-            css = path.read_text().replace("./typfont.woff2", "data:font/woff2;base64," + encoded)
+            css = path.read_text()
+            for web in fonts:
+                if web.suffix == ".woff2":
+                    encoded = b64encode(web.read_bytes()).decode("ascii")
+                    css = css.replace("./" + web.name, "data:font/woff2;base64," + encoded)
             archive.add(path, path.name, css)
         elif path.name == "index.html":
             # Inline data works over file: URLs too. Escape HTML tag openers

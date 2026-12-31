@@ -1,78 +1,16 @@
-"""Create dist/comparison.png for visual review. Run uv run tests/compare.py after building."""
+"""Verify the shipped WOFF2 files and render side-by-side native references."""
 import base64
 from html import escape
 import os
-from pathlib import Path
 
-from shape import shape
 from playwright.sync_api import sync_playwright
 import typst
 
-
-DIST = Path(__file__).resolve().parents[1] / "dist"
-# Include the playground's default and examples, then exercise additional
-# constructs whose geometry is especially useful to inspect side by side.
-EXAMPLES = (
-    "$x = (-b plus.minus sqrt(b^2 - 4 a c))/(2 a)$",
-    "$(a+b)/sqrt(c)$",
-    "$x_i^2$",
-    "$alpha + beta = gamma$",
-    "$ sum_(i=1)^n i = (n (n+1))/2 $",
-    "$mat(1,2;3,4)$",
-    "*bold* and _italic_",
-    "$binom(n, k)$",
-    "$cal(A) subset.eq RR$",
-    "$abs(-x) = abs(x)$",
-    "$ integral_0^1 x^2 dif x = 1/3 $",
-    "$vec(x,y,z)$",
-    "$hat(x) + arrow(v)$",
-    "$α^2 + β^2 = γ^2$",
-    "$x ∈ ℝ$",
-    '$mat(delim: "[", 1, 2; 3, 4)$',
-    '$vec(delim: "|", x, y)$',
-    "$root(j, x)$",
-    "$display(sum_(i=1)^n i)$",
-    "$script(x) + sscript(y)$",
-    r"$ 2 x + 1 &= 5 \ x &= 2 $",
-    r"$ a + b \ c $",
-    '$underbrace(a+b+c, "sum")$',
-    "$overbrace(1 + dots.c + n, n)$",
-    "$hat(a+b) + tilde(x+y)$",
-    "$arrow.l(x) + arrow.l.r(y)$",
-    "$accent(x, harpoon)$",
-    "$root(3,x/y)$",
-    "$integral.double + integral.triple$",
-    "$lr(|a/b|)$",
-    "$lr([0,1))$",
-    r"$lr(\{x mid(|) x/2 \})$",
-    "$round(a/b)$",
-    "$vec(x,y,delim: bracket)$",
-    "$vec(x,y,delim: chevron)$",
-    "$ mat(1,2;3,4) $",
-    "$mat(delim: #none,1,2;3,4)$",
-    "$cases(reverse: #true,x,y)$",
-    r"$a\/b$",
-    r'$"speed in" upright(m) \/ upright(s)$',
-)
+from fidelity import DIST, EXAMPLES, GROUPS, MARGIN_Y, POINTS, REFERENCES, ROOT, benchmark, reference_svg
 
 
 def encoded(data):
     return base64.b64encode(data).decode("ascii")
-
-
-def row(source):
-    # 24 pt equals 32 CSS pixels. Vertical margins leave room for inline
-    # formulas whose ink extends above and below Typst's normal line box.
-    doc = (
-        "#set page(width: auto, height: auto, margin: (x: 5pt, y: 18pt))\n"
-        "#set text(size: 24pt)\n" + source
-    )
-    svg = typst.compile(doc.encode(), format="svg", ignore_system_fonts=True)
-    return (
-        f"<code>{escape(source)}</code>"
-        f"<div class='test'>{escape(source)}</div>"
-        f"<div><img src='data:image/svg+xml;base64,{encoded(svg)}'></div>"
-    )
 
 
 STYLE = """
@@ -85,47 +23,90 @@ main > * { display: flex; align-items: center; justify-content: center;
 code, .left { justify-content: start; background: #f5f8fa; color: #23465a; }
 code { font: 16px monospace; }
 b { height: 46px; background: #e8f0f4; }
-.test { font: 32px/3 TypFont; color: black; text-rendering: geometricPrecision; }
+.test { font: 32px/3.6 serif; color: black; text-rendering: geometricPrecision; }
+h2 { grid-column: 1 / -1; margin: 0; justify-content: start; padding: 16px 28px;
+     background: #23465a; color: white; font-size: 19px; }
+.variants .test { line-height: 2; }
+.variants main > div { padding-block: 2px; }
 """
 
 
+def render(browser, filename, title, sources, report):
+    # One CSS alias per font, so a fallback to the default face cannot pass
+    # a load check for another family. Compare against desktop advances again
+    # after loading to catch partial shaping in specific Chromium versions.
+    fonts, rows, checks = [], [], []
+    for index, (stem, examples) in enumerate(sources.items()):
+        family = f"Variant{index}"
+        font = encoded((DIST / (stem + ".woff2")).read_bytes())
+        fonts.append(f"@font-face {{ font-family: {family}; "
+                     f"src: url(data:font/woff2;base64,{font}) format('woff2'); }}")
+        if len(sources) > 1:
+            rows.append(f"<h2>TypFont {REFERENCES[stem].label}</h2>")
+        widths = {item["source"]: item["advance_em"]
+                  for group in report["families"][stem].values() for item in group["samples"]}
+        for source in examples:
+            svg = encoded(reference_svg(stem, source))
+            rows.append(
+                f"<code>{escape(source)}</code>"
+                f"<div class='test' style='font-family:{family}'>{escape(source)}</div>"
+                f"<div><img src='data:image/svg+xml;base64,{svg}'></div>"
+            )
+            checks.append((stem, source, widths[source] * POINTS * 96 / 72))
+
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.set_content(f"""<!doctype html><meta charset="utf-8">
+        <style>{''.join(fonts)}{STYLE}</style>
+        <body class="{filename}">
+        <header>{title}
+          <small>Chromium {browser.version} · Typst {typst.__version__} · {POINTS} pt</small>
+        </header>
+        <main><b class="left">Source</b><b>TypFont in Chromium</b><b>Typst reference</b>
+        {''.join(rows)}</main>""")
+    page.add_script_tag(path=str(ROOT / "site" / "shaping.js"))
+    widths = page.evaluate("""async margin => {
+        const cells = Array.from(document.querySelectorAll(".test"));
+        const hints = new Map();
+        for (const family of new Set(cells.map(el => el.style.fontFamily))) {
+            const fonts = await document.fonts.load("32px " + family);
+            if (!fonts.length) throw Error("Failed to load " + family);
+            hints.set(family, TypFontPreview.padding(family));
+        }
+        await Promise.all(Array.from(document.images, image => image.decode()));
+        return cells.map(el => {
+            const span = document.createElement("span");
+            span.textContent = el.textContent + hints.get(el.style.fontFamily);
+            el.replaceChildren(span);
+            if (document.body.classList.contains("variants")) {
+                // Every text panel has one baseline, with exactly the page
+                // margin beneath it. Align CSS and Typst baselines for review.
+                const baseline = document.createElement("i");
+                baseline.style.display = "inline-block";
+                span.append(baseline);
+                const image = el.nextElementSibling.querySelector("img");
+                const target = image.getBoundingClientRect().bottom - margin;
+                const offset = target - baseline.getBoundingClientRect().bottom;
+                span.style.transform = `translateY(${offset}px)`;
+            }
+            return span.getBoundingClientRect().width;
+        });
+    }""", MARGIN_Y * 96 / 72)
+    for (stem, source, expected), width in zip(checks, widths, strict=True):
+        assert abs(width - expected) < 1, (stem, source, width, expected)
+    output = DIST / (filename + ".png")
+    page.screenshot(path=output, full_page=True)
+    page.close()
+    print(f"Saved {len(checks)} comparisons to {output}")
+
+
 def main():
-    font = encoded((DIST / "typfont.woff2").read_bytes())
-    rows = "".join(row(source) for source in EXAMPLES)
-    output = DIST / "comparison.png"
+    report = benchmark()
+    panel = [GROUPS[name][0] for name in ("headings", "prose", "emphasis", "code", "mixed")]
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM"))
-        page = browser.new_page(viewport={"width": 1400, "height": 900})
-        page.set_content(f"""<!doctype html><meta charset="utf-8">
-            <style>
-            @font-face {{ font-family: TypFont; src: url(data:font/woff2;base64,{font}) format('woff2'); }}
-            {STYLE}
-            </style>
-            <header>TypFont rendering comparison
-              <small>Chromium {browser.version} · Typst {typst.__version__} · 24 pt</small>
-            </header>
-            <main><b class="left">Source</b><b>TypFont in Chromium</b><b>Typst reference</b>
-            {rows}</main>""")
-        # Fail on a rejected font or broken image instead of recording fallback glyphs.
-        page.add_script_tag(path="site/shaping.js")
-        widths = page.evaluate("""async () => {
-            const fonts = await document.fonts.load("32px TypFont");
-            if (!fonts.length) throw Error("TypFont did not load");
-            await Promise.all(Array.from(document.images, image => image.decode()));
-            const pad = TypFontPreview.padding();
-            return Array.from(document.querySelectorAll(".test"), el => {
-                const span = document.createElement("span");
-                span.textContent = el.textContent + pad;
-                el.replaceChildren(span);
-                return span.getBoundingClientRect().width;
-            });
-        }""")
-        for source, width in zip(EXAMPLES, widths, strict=True):
-            expected = shape(source)[1] * 32 / 1000
-            assert abs(width - expected) < 1, (source, width, expected)
-        page.screenshot(path=output, full_page=True)
+        render(browser, "comparison", "TypFont Libertinus and native Typst", {"typfont": EXAMPLES}, report)
+        render(browser, "variants", "Text styles and inline math", {stem: panel for stem in REFERENCES}, report)
         browser.close()
-    print(f"Saved {len(EXAMPLES)} comparisons to {output}")
 
 
 if __name__ == "__main__":

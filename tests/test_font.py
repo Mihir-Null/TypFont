@@ -14,11 +14,11 @@ class FontTests(unittest.TestCase):
     def test_metadata_and_distribution(self):
         with TTFont("dist/typfont.otf") as otf, TTFont("dist/typfont.woff2") as web:
             for font in (otf, web):
-                self.assertEqual(font["name"].getDebugName(1), "TypFont")
+                self.assertEqual(font["name"].getDebugName(1), "TypFont Libertinus")
                 self.assertIn("TexFont", font["name"].getDebugName(10))
-                self.assertIn("GUST", font["name"].getDebugName(13))
+                self.assertIn("Open Font License", font["name"].getDebugName(13))
                 self.assertEqual(font["OS/2"].fsType, 8)
-                self.assertEqual(font["head"].fontRevision, 1.0)
+                self.assertEqual(font["head"].fontRevision, 2.0)
                 self.assertTrue(font["OS/2"].ulCodePageRange1 & 1)  # Latin 1
                 self.assertGreater(len(font["CFF "].cff.GlobalSubrs), 0)
                 self.assertNotIn("Wasm", font)

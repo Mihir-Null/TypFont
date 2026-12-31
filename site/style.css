@@ -4,7 +4,26 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: TypFontClassic;
+  src: url("./typfont-classic.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: TypFontInter;
+  src: url("./typfont-inter.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: TypFontJetBrainsMono;
+  src: url("./typfont-jetbrains-mono.woff2") format("woff2");
+  font-display: swap;
+}
+
 :root {
+  --typfont: TypFont;
   --ink: #171d2b;
   --muted: #515d71;
   --accent: #224ac5;
@@ -19,11 +38,11 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body, h1, h2, h3, p, pre { margin: 0; }
-button, textarea { color: inherit; font: inherit; }
+button, textarea, select { color: inherit; font: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 a { text-underline-offset: .2em; color: var(--accent); }
 a:hover { text-decoration: none; }
-button:focus-visible, a:focus-visible, .toggle input:focus-visible + span {
+button:focus-visible, a:focus-visible, select:focus-visible, .toggle input:focus-visible + span {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -101,6 +120,36 @@ h1 em { color: var(--accent); }
   font-weight: 600;
 }
 .toolbar > label { cursor: text; }
+.family-controls, .family-choice, #compare-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.family-controls {
+  padding: 0 18px 13px 22px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.family-choice { color: var(--muted); }
+.face-mark { font: 24px/1 var(--typfont), serif; color: var(--ink); }
+.family-choice select {
+  background: #fff;
+  border-radius: 6px;
+  border: 1px solid #c6ccda;
+  color: var(--ink);
+  padding: 6px;
+  cursor: pointer;
+  font-weight: 500;
+}
+#compare-toggle, #close-compare {
+  color: var(--accent);
+  font-weight: 600;
+  min-height: 32px;
+}
+#compare-toggle:hover, #close-compare:hover { text-decoration: underline; }
+#compare-toggle svg { font-size: 16px; }
+#editor[aria-busy=true] select { cursor: progress; }
 .joined-label, .joined .toggle { display: none; }
 .joined .joined-label { display: block; color: var(--muted); font-size: 13px; }
 .toggle {
@@ -153,7 +202,7 @@ textarea {
   padding-inline: 12px;
   text-align: center;
   white-space: pre;
-  font: clamp(30px, 3.9vw, 52px)/var(--math-height, 3) TypFont, serif;
+  font: clamp(30px, 3.9vw, 52px)/var(--math-height, 3) var(--typfont), serif;
   text-rendering: geometricPrecision;
   /* Center one editable line while retaining scroll access to longer input. */
   padding-block: max(0px, (var(--paper-height) - 1lh) / 2);
@@ -181,12 +230,12 @@ textarea {
   white-space: pre;
   text-rendering: geometricPrecision;
   color: var(--ink);
-  font: 22px/var(--math-height, 3) TypFont, serif;
+  font: 22px/var(--math-height, 3) var(--typfont), serif;
   text-align: center;
   max-height: min(1lh, 60vh);
 }
 /* Apply any necessary shaping hint to non-editable previews only. */
-:is(.samples span, #results span, .split #mirror):not(.fit)::after {
+:is(.samples span, #results span, .split #mirror, .comparison-ink, .specimen):not(.fit)::after {
   content: var(--preview-padding, none);
 }
 /* In browsers with shaping limits, swap the position of the preview
@@ -253,6 +302,63 @@ body:has(#typeset:disabled) .readout { justify-content: end; }
 h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04em; }
 .heading { align-items: baseline; margin-bottom: 24px; gap: 24px; }
 .heading p { color: var(--muted); font-size: 15px; }
+#compare { margin-bottom: 60px; }
+#compare .heading { margin-bottom: 8px; }
+#compare .heading button { font-size: 14px; }
+#compare > p { color: var(--muted); font-size: 15px; }
+#specimens {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 22px;
+}
+#specimens article {
+  background: white;
+  border: 1px solid var(--rule);
+  padding: 20px 24px;
+  border-radius: 10px;
+  min-width: 0;
+}
+#specimens article:has(button:disabled) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.specimen-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.specimen-title h3 { font-size: 16px; font-weight: 600; }
+.specimen-title button {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 5px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.specimen-title button:hover { background: #edf3ff; }
+.specimen-title button:disabled {
+  background: #edf3ff;
+  border-color: transparent;
+  cursor: default;
+}
+.loading { font-size: 14px; margin-top: 12px; color: var(--muted); }
+#specimens .specimen, .comparison-ink {
+  font: clamp(20px, 2.4vw, 30px)/var(--math-height, 3) var(--typfont), serif;
+  text-rendering: geometricPrecision;
+  text-align: center;
+  color: var(--ink);
+  white-space: pre;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#specimens .specimen { border-bottom: 1px solid var(--rule); line-height: 2.6; }
+.comparison-ink {
+  min-height: 1lh;
+  max-height: max(1lh, 15rem);
+}
 .samples {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -266,7 +372,7 @@ h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04
 .samples h3 { font-size: 15px; font-weight: 600; padding-right: 52px; }
 .samples span {
   display: block;
-  font: clamp(26px, 2.4vw, 32px)/3.4 TypFont, serif;
+  font: clamp(26px, 2.4vw, 32px)/3.4 var(--typfont), serif;
   text-align: center;
   text-rendering: geometricPrecision;
   white-space: pre;
@@ -324,7 +430,7 @@ h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04
   overflow-wrap: anywhere;
 }
 #results button:hover { border-color: var(--accent); }
-#results span { min-width: 40px; text-align: center; font: 23px/1.7 TypFont, serif; }
+#results span { min-width: 40px; text-align: center; font: 23px/1.7 var(--typfont), serif; }
 body:has(#typeset:disabled) #results span { display: none; }
 #install, .about { margin-block: 70px; }
 .usage, .about {
@@ -387,6 +493,13 @@ footer a + a { margin-left: 16px; }
   .primary { padding: 13px; font-size: 15px; gap: 7px; }
   .download span { font-size: 12px; }
   .toolbar { padding: 10px 12px 10px 16px; }
+  .family-controls { padding: 0 14px 10px 16px; }
+  .nav-custom, .face-mark { display: none; }
+  .family-choice, #compare-toggle { font-size: 13px; gap: 5px; }
+  #specimens { grid-template-columns: minmax(0, 1fr); }
+  #specimens article { padding: 14px 16px; }
+  #specimens .specimen { font-size: clamp(18px, 5.3vw, 24px); }
+  #compare { margin-bottom: 40px; }
   textarea { --paper-height: 144px; }
   .sheet:has(#source:checked) textarea { padding: 16px; font-size: 16px; }
   .readout { padding: 8px 8px 8px 14px; }
@@ -399,6 +512,13 @@ footer a + a { margin-left: 16px; }
 }
 @media (max-width: 355px) {
   .brand img { display: none; }
+  .family-choice label {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
   nav { gap: 10px; }
   .download span { font-size: 11px; }
 }

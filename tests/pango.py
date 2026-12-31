@@ -9,17 +9,17 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo
 
 
-def main():
+def check(stem, family):
     # Load only in the test process. No desktop font installation is needed.
     fc = ct.CDLL("libfontconfig.so.1")
     fc.FcConfigGetCurrent.restype = ct.c_void_p
     fc.FcConfigAppFontAddFile.argtypes = [ct.c_void_p, ct.c_char_p]
-    path = Path("dist/typfont.otf").resolve()
+    path = (Path("dist") / f"{stem}.otf").resolve()
     assert fc.FcConfigAppFontAddFile(fc.FcConfigGetCurrent(), bytes(path)), path
     ctx = PangoCairo.FontMap.new().create_context()
     ctx.set_round_glyph_positions(False)
     layout = Pango.Layout.new(ctx)
-    layout.set_font_description(Pango.FontDescription.from_string("TypFont 100px"))
+    layout.set_font_description(Pango.FontDescription.from_string(f"{family} 100px"))
 
     def measure(text):
         layout.set_text(text, -1)
@@ -37,8 +37,10 @@ def main():
     # Pango used to reverse negative advances and make a pasted equation
     # much wider than its ink. The width must be additive in running text.
     assert abs(measure("A $a/b$ B")[0] - sum(measure(t)[0] for t in ["A ", "$a/b$", " B"])) <= 2
-    print("Pango", Pango.version_string(), "fraction, aligned rows, matrix and inline width passed")
+    print(family, "Pango", Pango.version_string(), "fraction, aligned rows, matrix and inline width passed")
 
 
 if __name__ == "__main__":
-    main()
+    for name, label in [("typfont", "Libertinus"), ("typfont-classic", "Classic"),
+                        ("typfont-inter", "Inter"), ("typfont-jetbrains-mono", "JetBrains Mono")]:
+        check(name, f"TypFont {label}")

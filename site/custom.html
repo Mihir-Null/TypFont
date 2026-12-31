@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; font-src blob:; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>TypFont Custom · Local font builder</title>
+<link rel="icon" href="data:,">
+<style>
+* {box-sizing:border-box}
+body {margin:0 auto; width:min(94%,1000px); font:16px/1.5 system-ui,sans-serif; color:#171d2b; background:#fafaf9}
+header, .actions {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px}
+header {border-bottom:1px solid #d6d9df; padding:22px 0}
+header a:first-child {font:bold 29px Georgia,serif; color:inherit; letter-spacing:-1px; text-decoration:none}
+a, summary {color:#224ac5}
+h1,h2 {font:normal clamp(44px,7vw,68px)/1 Georgia,serif; letter-spacing:-.045em; margin:44px 0 16px}
+h2 {font-size:32px; margin-top:0}
+p {max-width:70ch; color:#515d71}
+form, section {border:1px solid #d6d9df; background:white; border-radius:14px; margin:24px 0; padding:clamp(16px,4vw,32px)}
+fieldset {border:0; padding:0; margin:0; min-width:0}
+.grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:18px 26px}
+label,summary {display:block; font-size:15px; font-weight:600}
+summary {display:list-item; cursor:pointer}
+input:not([type=checkbox]) {font:inherit; font-weight:400; margin-top:6px; width:100%; border:1px solid #bec8d9; border-radius:6px; padding:10px; background:#fff}
+input[type=file] {font-size:14px}
+input::file-selector-button {padding:6px 9px;border:0; background:#edf2fa; color:#224ac5; border-radius:4px; cursor:pointer}
+details {padding:18px 0; border-top:1px solid #e1e5eb}
+form details {margin-top:24px}
+summary + .grid {margin-block:20px}
+#accept {font-weight:400; margin:20px auto}
+input[type=checkbox] {width:17px; height:17px; vertical-align:middle; accent-color:#224ac5}
+button, .download {cursor:pointer; color:white; background:#224ac5; border:0; padding:12px 18px; border-radius:7px; font:600 15px system-ui; text-decoration:none}
+button:disabled {opacity:.6; cursor:progress}
+button:hover, .download:hover {background:#193888}
+#cancel {background:#515d71}
+#status {margin:0; flex:1; font-size:14px; overflow-wrap:anywhere}
+.error {color:#9b2c00}
+#preview {padding:16px; background:#f4f7ff; overflow-x:auto; white-space:pre; text-rendering:geometricPrecision; font:28px/3 LocalPreview}
+pre {overflow:auto;max-height:300px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+footer {margin-bottom:32px}
+@media(max-width:550px){.actions{align-items:stretch;flex-direction:column}.download{text-align:center}}
+</style>
+</head>
+<body>
+<header><a id="home" href="./index.html">TypFont</a><a href="https://github.com/Mihir-Null/TypFont/blob/main/docs/custom.md">Generator guide</a></header>
+<main>
+<h1>TypFont <em>Custom</em></h1>
+<p>Give your own typeface Typst math and text markup. The builder runs in this tab. Your files stay on your device, and the downloaded page works offline.</p>
+<form id="builder">
+  <fieldset id="settings">
+    <div class="grid">
+      <label>Regular font · TTF or OTF<input id="regular" required type="file" accept=".ttf,.otf"></label>
+      <label>New family name<input id="family" required value="TypFont Custom" maxlength="48" autocomplete="off"></label>
+    </div>
+    <details>
+      <summary>Text styles and sizing</summary>
+      <p>Choose companion faces or use simulated bold and italic. Headings use bold and code uses DejaVu Sans Mono by default. Variable fonts use their default instance.</p>
+      <div class="grid">
+        <label>Bold<input id="bold" type="file" accept=".ttf,.otf"></label>
+        <label>Italic<input id="italic" type="file" accept=".ttf,.otf"></label>
+        <label>Heading<input id="heading" type="file" accept=".ttf,.otf"></label>
+        <label>Code<input id="code" type="file" accept=".ttf,.otf"></label>
+        <label>Text scale<input id="text_scale" type="number" min="0.5" max="2" step="any" placeholder="Automatic"></label>
+        <label>Code scale<input id="code_scale" type="number" min="0.5" max="2" step="any" placeholder="Automatic"></label>
+      </div>
+      <label>Heading multipliers, levels 1 to 3<input id="headings" value="1.4, 1.2, 1"></label>
+    </details>
+    <label>Font license text · UTF-8, one or more files<input id="license" required type="file" multiple></label>
+    <label id="accept"><input id="rights" type="checkbox" required> I have permission to modify, subset, combine and embed all selected fonts. I checked the licenses and reserved names for this use.</label>
+  </fieldset>
+  <div class="actions">
+    <button id="build" type="submit">Build my font</button>
+    <button id="cancel" type="button" hidden>Cancel</button>
+    <p role="status" id="status">Use trusted fonts up to 32 MiB each. A build can take a minute or more.</p>
+  </div>
+</form>
+<section id="result" hidden>
+  <h2 id="title"></h2>
+  <div class="actions">
+    <a class="download" id="otf" download="typfont-custom.otf">Desktop · OTF</a>
+    <a class="download" id="woff2" download="typfont-custom.woff2">Web · WOFF2</a>
+    <a id="notice" download="NOTICE.txt">Download notices</a>
+  </div>
+  <p>Keep the notices with your fonts. Review the combined terms before sharing. Embedding flags alone cannot establish permission to redistribute.</p>
+  <div id="preview" hidden>Type *bold*, _italic_ and $a/b + sqrt(x)$</div>
+</section>
+<noscript>Use the command-line generator linked above or enable JavaScript for the offline builder.</noscript>
+</main>
+<footer>
+<p>Math and fallback glyphs come from New Computer Modern and Latin Modern under the GUST Font License. TypFont builds on <a href="https://github.com/theblazehen/texfont">TexFont by Jasmin Le Roux</a>. <a href="https://github.com/Mihir-Null/TypFont/blob/main/docs/licenses.md">Licensing guide</a></p>
+<!-- runtime -->
+</footer>
+<script>
+'use strict';
+/* shaping probe */
+const el = id => document.getElementById(id);
+if (location.protocol === 'file:' && !location.pathname.endsWith('/custom.html')) {
+  el('home').href = 'https://mihir-null.github.io/TypFont/';
+}
+let worker, workerURL, face;
+const urls = [];
+const say = (text, error = false) => {
+  el('status').classList.toggle('error', error);
+  el('status').textContent = text;
+};
+function stop() {
+  worker?.terminate();
+  worker = null;
+  if (workerURL) URL.revokeObjectURL(workerURL);
+  workerURL = null;
+  el('settings').disabled = el('build').disabled = false;
+  el('cancel').hidden = true;
+}
+function clearResult() {
+  el('result').hidden = el('preview').hidden = true;
+  if (face) document.fonts.delete(face);
+  face = null;
+  while (urls.length) URL.revokeObjectURL(urls.pop());
+}
+function fail(text) {
+  stop();
+  say(text.trim().split('\n').at(-1).replace(/^ValueError: /,''), true);
+}
+async function show(result, family) {
+  stop();
+  for (const [key, type] of [['otf','font/otf'],['woff2','font/woff2'],['notice','text/plain']]) {
+    const url = URL.createObjectURL(new Blob([result[key]], { type }));
+    el(key).href = url;
+    urls.push(url);
+  }
+  el('title').textContent = family;
+  el('result').hidden = false;
+  el('result').scrollIntoView({block:'nearest'});
+  say('Both fonts are ready.');
+  const preview = face = new FontFace('LocalPreview', result.woff2);
+  try {
+    await preview.load();
+    if (preview !== face) return;
+    document.fonts.add(preview);
+    const pen = document.createElement('canvas').getContext('2d');
+    if (pen) {
+      pen.font = '100px LocalPreview';
+      if (flattensFraction(pen)) {
+        say('Both fonts are ready. This browser cannot display stacked math, so the preview is hidden.');
+        return;
+      }
+    }
+    el('preview').hidden = false;
+  } catch {
+    if (preview === face) say('Built both files. This browser could not preview the font.', true);
+  }
+}
+el('cancel').onclick = () => {stop(); say('Build cancelled.');};
+el('builder').oninput = clearResult;
+el('builder').onsubmit = async event => {
+  event.preventDefault();
+  clearResult();
+  el('settings').disabled = el('build').disabled = true;
+  say('Reading local files…');
+  try {
+    const config = { family: el('family').value.trim(), confirm_rights: el('rights').checked,
+                     headings: el('headings').value.split(',').map(Number) };
+    for (const key of ['text_scale','code_scale']) if (el(key).value) config[key] = el(key).valueAsNumber;
+    const files = {};
+    for (const role of ['regular','bold','italic','heading','code']) {
+      const file = el(role).files[0];
+      if (!file) continue;
+      if (file.size > 32 * 1024 * 1024) throw Error('Each font must fit in 32 MiB.');
+      files[role] = new Uint8Array(await file.arrayBuffer());
+    }
+    const licenses = Array.from(el('license').files);
+    if (licenses.reduce((n, file) => n + file.size, 0) > 48000) throw Error('Supply up to 48 KB of UTF-8 license text.');
+    const texts = await Promise.all(licenses.map(async f => {
+      const text = new TextDecoder('utf-8', {fatal:true}).decode(await f.arrayBuffer());
+      if (!text.trim()) throw Error('Supply non-empty UTF-8 license files.');
+      return text;
+    }));
+    files.license = new TextEncoder().encode(texts.join('\n\n'));
+    const runtime = JSON.parse(el('runtime').textContent);
+    workerURL = URL.createObjectURL(new Blob([runtime.worker], {type:'text/javascript'}));
+    worker = new Worker(workerURL);
+    el('cancel').hidden = false;
+    worker.onerror = event => fail(event.message || 'Unable to start the local compiler. Try the command-line generator.');
+    worker.onmessage = ({data}) => {
+      if (data.error) fail(data.error);
+      else if (data.status) say(data.status);
+      else show(data.result, config.family);
+    };
+    worker.postMessage({files, config, assets:runtime.assets}, Object.values(files).map(a => a.buffer));
+  } catch (error) { fail(error.message); }
+};
+</script>
+</body>
+</html>

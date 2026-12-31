@@ -24,89 +24,77 @@ function previewLine(value) {
   return equation.replace(/[ \t]*\n[ \t]*/g, ' ');
 }
 
-// Adapted from TexFont's width probe. Some WebKit versions measure a
-// line by the source width but paint the much narrower typeset glyphs.
-const pen = document.createElement('canvas').getContext('2d');
-let sourceWidths = false;
-let padding = '';
+// The browser loads only the family in use until Compare all is opened.
+// Keep metrics and browser-specific hints with each face. A fallback that
+// works for one family's spacing can be wrong for another.
+const variant = document.querySelector('#variant');
+const families = new Map(Array.from(variant.options, option => [option.value, option]));
+const faceCache = new Map();
+const comparison = document.querySelector('#compare');
+const compareToggle = document.querySelector('#compare-toggle');
+const cards = new Map();
+let currentFace;
 
 function useSource(message) {
   const warning = document.querySelector('#font-error');
-  if (message) warning.textContent = message;
+  warning.textContent = message;
   source.checked = true;
   typeset.disabled = true;
   updateMirror();
   warning.hidden = false;
 }
 
-// WPE WebKit can measure a stacked fraction correctly yet draw all three
-// parts on a single baseline. Test the ink of a fixed sample, never user text.
-function flattensFraction() {
-  pen.fillText('$a/b$', 10, 100);
-  try {
-    const pixels = pen.getImageData(0, 0, 100, 150).data;
-    let first = 150, last = -1;
-    for (let i = 3; i < pixels.length; i += 4) {
-      if (pixels[i] < 128) continue;
-      const y = Math.floor(i / 400);
-      first = Math.min(first, y);
-      last = y;
-    }
-    return last > first && last - first < 80;
-  } catch {
-    return false; // The browser may block canvas reads.
-  }
+function loadFace(option) {
+  const { family } = option.dataset;
+  if (faceCache.has(family)) return faceCache.get(family);
+  const loading = document.fonts.load('32px ' + family, '$a/b$').then(faces => {
+    if (!faces.length) throw Error('Missing font');
+    const pen = document.createElement('canvas').getContext('2d');
+    const padding = TypFontPreview.padding(family);
+    if (!pen) return { family, padding };
+    pen.font = '100px ' + family;
+
+    // Adapted from TexFont's width probe. Some WebKit versions measure a
+    // line by the source width but paint the much narrower typeset glyphs.
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    probe.style.font = pen.font;
+    probe.textContent = '$frac(a, b)$';
+    document.body.append(probe);
+    const sourceWidths = probe.getBoundingClientRect().width > 2 * pen.measureText(probe.textContent).width;
+    probe.remove();
+    const flat = sourceWidths && flattensFraction(pen);
+    return { family, padding, pen, sourceWidths: sourceWidths && !flat, flat };
+  });
+  faceCache.set(family, loading);
+  return loading;
 }
 
-function checkMetrics() {
-  if (!pen) return;
-  pen.font = '100px TypFont';
-  padding = TypFontPreview.padding();
-  if (padding) {
-    // Generated content gives the shaper extra room without adding hidden
-    // characters to the DOM, selections, clipboard or links.
-    document.documentElement.style.setProperty('--preview-padding', JSON.stringify(padding));
-    editor.classList.add('split');
-  }
-  const probe = document.createElement('span');
-  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:100px TypFont';
-  probe.textContent = '$frac(a, b)$';
-  document.body.append(probe);
-  sourceWidths = probe.getBoundingClientRect().width > 2 * pen.measureText(probe.textContent).width;
-  probe.remove();
-  if (sourceWidths) {
-    if (flattensFraction()) {
-      sourceWidths = false;
-      useSource('This browser draws stacked symbols on top of each other. You can edit and copy the source here, or try Chromium or Firefox for a preview.');
-      return;
-    }
-    editor.classList.add('split');
-    for (const preview of document.querySelectorAll('.samples span, #results span')) {
-      fitPreview(preview, preview.textContent);
-    }
-  }
-  updateMirror();
+function applyFace(element, face) {
+  element.style.setProperty('--typfont', face.family);
+  // Generated content never enters the DOM, selection, clipboard or links.
+  element.style.setProperty('--preview-padding', face.padding ? JSON.stringify(face.padding) : 'none');
 }
 
 // In affected engines use a separate, nonselectable preview. The variation
 // selector requests full shaping for spaces. It never enters the textarea,
 // example code, clipboard, shared URL or draft.
-function fitPreview(preview, text) {
-  if (!sourceWidths) {
+function fitPreview(preview, text, face = currentFace) {
+  preview.classList.toggle('fit', !!face?.sourceWidths);
+  if (!face?.sourceWidths) {
     preview.textContent = text;
     return;
   }
   const lines = text.split('\n').map(line => {
     const ink = document.createElement('i');
     ink.textContent = '\uFE0E' + line;
-    ink.style.width = (pen.measureText(ink.textContent).width / 100) + 'em';
+    ink.style.width = (face.pen.measureText(ink.textContent).width / 100) + 'em';
     return ink;
   });
-  preview.classList.add('fit');
   preview.replaceChildren(...lines);
 }
 
-function lineHeight(text) {
+function lineHeight(text, face = currentFace) {
   let height = 3;
   for (const line of text.split('\n')) {
     if (!line.includes('$')) continue;
@@ -114,13 +102,119 @@ function lineHeight(text) {
     // expressions. Leave room for explicit row breaks in that case too.
     const rows = (line.match(/\\ +|;/g) || []).length;
     height = Math.max(height, 2.2 + 1.8 * rows);
-    if (pen && pen.font.includes('TypFont')) {
-      const m = pen.measureText(line + padding);
+    if (face?.pen) {
+      const m = face.pen.measureText(line + face.padding);
       // Centered lines have more space above the baseline than below it.
       height = Math.max(height, m.actualBoundingBoxAscent / 50, m.actualBoundingBoxDescent / 50 + 1);
     }
   }
   return Math.min(40, height);
+}
+
+function updateCard(card, text) {
+  if (!card.face || card.face.flat) return;
+  card.ink.style.setProperty('--math-height', lineHeight(text, card.face));
+  fitPreview(card.ink, text, card.face);
+}
+
+function markSelected() {
+  for (const [id, card] of cards) {
+    const selected = id === variant.value;
+    card.button.textContent = selected ? 'In use' : 'Use font';
+    card.button.disabled = selected;
+    card.button.setAttribute('aria-label', card.button.textContent + ' · ' + families.get(id).text);
+  }
+}
+
+async function selectFamily() {
+  const option = families.get(variant.value);
+  const { file } = option.dataset;
+  editor.setAttribute('aria-busy', 'true');
+  markSelected();
+
+  // Keep the installation instructions in sync even if rendering fails.
+  document.querySelector('#installed-family').textContent = 'TypFont ' + option.text;
+  for (const [id, extension] of [['#desktop', '.otf'], ['#web', '.woff2']]) {
+    const link = document.querySelector(id);
+    link.href = './' + file + extension;
+    link.textContent = file + extension;
+  }
+  document.querySelector('#web-file').textContent = file + '.woff2';
+
+  const face = await loadFace(option).catch(() => null);
+  // A slower request may finish after the user has picked another family.
+  if (variant.value !== option.value) return;
+  editor.setAttribute('aria-busy', 'false');
+  currentFace = face;
+  editor.classList.toggle('split', !!(face?.padding || face?.sourceWidths));
+  if (!face) {
+    useSource('TypFont ' + option.text + ' couldn’t load. Choose another font or reload the page to retry.');
+    return;
+  }
+
+  applyFace(document.documentElement, face);
+  if (face.flat) {
+    useSource('This browser draws stacked symbols on top of each other. You can edit and copy the source here, or try Chromium or Firefox for a preview.');
+    return;
+  }
+  if (typeset.disabled) typeset.checked = true;
+  typeset.disabled = false;
+  document.querySelector('#font-error').hidden = true;
+  for (const preview of document.querySelectorAll('.samples span, #results span')) {
+    const text = preview.nextElementSibling.textContent;
+    fitPreview(preview, preview.closest('#results') ? '$' + text + '$' : text);
+  }
+  updateMirror();
+}
+
+function createCard(option) {
+  const article = document.querySelector('#specimen-template').content.firstElementChild.cloneNode(true);
+  const button = article.querySelector('button');
+  const loading = article.querySelector('.loading');
+  const card = { button, ink: article.querySelector('.comparison-ink') };
+  cards.set(option.value, card);
+  article.querySelector('h3').textContent = option.text;
+  article.dataset.variant = option.value;
+  button.addEventListener('click', () => {
+    variant.value = option.value;
+    selectFamily();
+    variant.focus();
+  });
+  document.querySelector('#specimens').append(article);
+  loadFace(option).then(face => {
+    card.face = face;
+    applyFace(article, face);
+    if (face.flat) {
+      loading.textContent = 'Math preview unavailable in this browser.';
+      card.ink.hidden = true;
+    } else {
+      loading.hidden = true;
+      updateCard(card, previewLine(formula.value));
+    }
+    article.querySelector('.rendering').hidden = false;
+  }, () => {
+    loading.textContent = 'This font couldn’t load. Reload the page to retry.';
+    button.hidden = true;
+  });
+}
+
+function toggleComparison() {
+  comparison.hidden = !comparison.hidden;
+  compareToggle.setAttribute('aria-expanded', String(!comparison.hidden));
+  compareToggle.querySelector('span').textContent = comparison.hidden ? 'Compare all' : 'Hide all';
+  if (comparison.hidden) {
+    compareToggle.focus();
+    return;
+  }
+  if (!cards.size) {
+    families.forEach(createCard);
+    markSelected();
+  } else {
+    const text = previewLine(formula.value);
+    for (const card of cards.values()) updateCard(card, text);
+  }
+  document.querySelector('#compare-title').focus({ preventScroll: true });
+  comparison.scrollIntoView({ block: 'nearest' });
 }
 
 function updateMirror() {
@@ -131,6 +225,9 @@ function updateMirror() {
   editor.classList.toggle('joined', joined);
   editor.style.setProperty('--math-height', lineHeight(preview));
   fitPreview(mirror, preview);
+  if (!comparison.hidden) {
+    for (const card of cards.values()) updateCard(card, preview);
+  }
   mirror.scrollLeft = source.checked || editor.classList.contains('split') ? 0 : mirror.scrollWidth;
   mirror.scrollTop = mirror.scrollHeight;
   linkField.hidden = true;
@@ -174,10 +271,12 @@ reset.hidden = false;
 mirror.parentElement.hidden = false;
 
 if (document.fonts) {
-  // WebKit can initially resolve load() to an empty FontFace array while
-  // the stylesheet is still being applied.
-  document.fonts.ready.then(() => document.fonts.load('32px TypFont', '$a/b$'))
-    .then(faces => faces.length ? checkMetrics() : useSource(), () => useSource());
+  variant.addEventListener('change', selectFamily);
+  compareToggle.addEventListener('click', toggleComparison);
+  document.querySelector('#close-compare').addEventListener('click', toggleComparison);
+  document.querySelector('.family-controls').hidden = false;
+  // WebKit may resolve load() to an empty array while applying the stylesheet.
+  document.fonts.ready.then(selectFamily);
 }
 
 let timeout;
@@ -206,10 +305,16 @@ const prefix = '#typst=';
 const maxEncodedLength = 4096;
 function openLink() {
   if (!location.hash.startsWith(prefix)) return;
-  const encoded = location.hash.slice(prefix.length);
+  const [encoded, id = 'libertinus', ...extra] = location.hash.slice(prefix.length).split('&font=');
+  if (!families.has(id) || extra.length) return announce('This link contains an unknown font.');
   if (encoded.length > maxEncodedLength) return announce('This link is too long to open.');
   try {
-    loadExample(decodeURIComponent(encoded));
+    const text = decodeURIComponent(encoded);
+    if (variant.value !== id) {
+      variant.value = id;
+      if (document.fonts) selectFamily();
+    }
+    loadExample(text);
     edited = true;
   } catch {
     announce('This link contains invalid text.');
@@ -221,7 +326,8 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   share.addEventListener('click', async () => {
     const encoded = encodeURIComponent(formula.value);
     if (encoded.length > maxEncodedLength) return announce('Too long for a link. Copy the source instead.');
-    const link = location.origin + location.pathname + prefix + encoded;
+    const suffix = variant.value === 'libertinus' ? '' : '&font=' + variant.value;
+    const link = location.origin + location.pathname + prefix + encoded + suffix;
     try {
       await navigator.clipboard.writeText(link);
       announce('Link copied. It includes your source.');

@@ -1,0 +1,16 @@
+# Paths are relative to this file. Only regular and licenses are required.
+family = "TypFont Notebook"
+regular = "../sources/libertinus/LibertinusSerif-Regular.otf"
+bold = "../sources/libertinus/LibertinusSerif-Bold.otf"
+italic = "../sources/libertinus/LibertinusSerif-Italic.otf"
+heading = "../sources/inter/Inter-Bold.otf"
+code = "../sources/jetbrains/JetBrainsMono-Regular.ttf"
+licenses = [
+  "../sources/libertinus/OFL.txt",
+  "../sources/inter/OFL.txt",
+  "../sources/jetbrains/OFL.txt",
+]
+# Omit either scale to derive it from the source outlines.
+text_scale = 1.0
+code_scale = 0.8
+headings = [1.3, 1.1, 1.0]

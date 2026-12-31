@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
       manifest: ${{ steps.manifest.outputs.files }}
@@ -21,18 +21,26 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.12'
+      - name: Use the commit timestamp for fonts and archives
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - run: uv sync --frozen
       - run: make test
-      - name: Compare size and shaping latency with v0.2.0
+      - name: Compare size and shaping latency with v0.3.0
         if: github.repository == 'Mihir-Null/TypFont' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          gh release download v0.2.0 --pattern 'typfont.otf' --pattern 'typfont.woff2' --dir "$RUNNER_TEMP/baseline"
+          gh release download v0.3.0 --pattern 'typfont.otf' --pattern 'typfont.woff2' --dir "$RUNNER_TEMP/baseline"
           uv run --frozen tests/benchmark.py "$RUNNER_TEMP/baseline" | tee -a "$GITHUB_STEP_SUMMARY"
-      - run: uv run --frozen playwright install --with-deps chromium
+      - run: uv run --frozen playwright install --with-deps chromium firefox webkit
+      - name: Test native Linux shaping
+        run: |
+          sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-pango-1.0
+          /usr/bin/python3 tests/pango.py
       - run: make -k browser compare
+        env:
+          BROWSERS: chromium,firefox,webkit
       - uses: actions/upload-artifact@v6
         with:
           name: typfont
@@ -109,6 +117,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
           name: typfont
@@ -116,7 +125,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sha256sum typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png > SHA256SUMS
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if test -f "$notes"; then
+            options=(--notes-file "$notes")
+          else
+            options=(--generate-notes --notes "Start with typfont.zip for fonts, source and licenses. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). MIT code and GUST Font License fonts.")
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
-            --title "TypFont ${GITHUB_REF_NAME#v}" --generate-notes \
-            --notes "Start with typfont.zip for fonts, source and licenses, or extract typfont-demo.zip to try the offline editor. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). Code under MIT. Fonts under the GUST Font License." \
-            typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png
+            --title "TypFont ${GITHUB_REF_NAME#v}" "${options[@]}" \
+            typfont.zip typfont-demo.zip typfont.otf typfont.woff2 comparison.png SHA256SUMS
+      - name: Verify the published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir checked
+          cmp SHA256SUMS checked/SHA256SUMS
+          cd checked
+          sha256sum -c SHA256SUMS

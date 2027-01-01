@@ -18,7 +18,7 @@ class FontTests(unittest.TestCase):
                 self.assertIn("TexFont", font["name"].getDebugName(10))
                 self.assertIn("Open Font License", font["name"].getDebugName(13))
                 self.assertEqual(font["OS/2"].fsType, 8)
-                self.assertEqual(font["head"].fontRevision, 2.0)
+                self.assertAlmostEqual(font["head"].fontRevision, 2.1, delta=1 / 65536)
                 self.assertTrue(font["OS/2"].ulCodePageRange1 & 1)  # Latin 1
                 self.assertGreater(len(font["CFF "].cff.GlobalSubrs), 0)
                 self.assertNotIn("Wasm", font)
@@ -120,10 +120,10 @@ class FontTests(unittest.TestCase):
         out, _, y, *_ = shape("$mat(1,2;3,4)$")
         self.assertEqual(y, 0)
         a, b, c, d = [(x, y) for name, x, y in out if name.startswith("g1_n")]
-        # A script digit advances by 399 units. Each cell's return
-        # movement is measured in 10-unit steps, or 400 per digit.
-        self.assertAlmostEqual(a[0], c[0], delta=2)
-        self.assertAlmostEqual(b[0], d[0], delta=2)
+        # A one-unit adjustment reconciles the 399-unit script digits
+        # with their 400-unit returns so columns stay exactly aligned.
+        self.assertEqual(a[0], c[0])
+        self.assertEqual(b[0], d[0])
         self.assertEqual(a[1], b[1])
         self.assertEqual(c[1], d[1])
         self.assertGreater(a[1], c[1])

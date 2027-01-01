@@ -10,7 +10,7 @@ from fontTools.ttLib import TTFont
 import uharfbuzz as hb
 
 sys.path.insert(0, str(Path("src").resolve()))
-from variants import Face, Style, TEMPLATE, _styles, custom
+from variants import Face, Style, TEMPLATE, _styles, custom, engine_program
 
 
 LIB = Path("sources/libertinus")
@@ -49,8 +49,11 @@ class Builtins(unittest.TestCase):
                 with self.subTest(stem=stem), TTFont(f"dist/{stem}.otf") as otf, TTFont(f"dist/{stem}.woff2") as web:
                     for tag in ("name", "hmtx", "CFF ", "GPOS", "GSUB", "GDEF", "cmap"):
                         self.assertEqual(digest(otf, tag), digest(web, tag), tag)
-                    for tag in ("GSUB", "GDEF", "cmap"):
+                    for tag in ("GDEF", "cmap"):
                         self.assertEqual(digest(otf, tag), digest(template, tag), tag)
+                    # Only the final text liga subtable varies across families.
+                    self.assertEqual(sha256(engine_program(otf.reader["GSUB"])).digest(),
+                                     sha256(engine_program(template.reader["GSUB"])).digest())
                     family = "TypFont " + variant
                     name = otf["name"].getDebugName
                     self.assertEqual(name(1), family)
@@ -60,7 +63,7 @@ class Builtins(unittest.TestCase):
                     if variant in ("Libertinus", "Inter"):
                         self.assertIn("Bitstream", name(13))
                     self.assertEqual(otf["CFF "].cff.topDictIndex[0].FamilyName, family)
-                    self.assertEqual(otf["head"].fontRevision, 2.0)
+                    self.assertEqual(otf["head"].fontRevision, round(2.1 * 65536) / 65536)
                     self.assertEqual([otf["hmtx"][s + "_0041"][0] for s in
                                       ("t", "tbf", "tit", "tt", "h0", "h1", "h2")], advances)
 
@@ -113,7 +116,12 @@ class LocalGenerator(unittest.TestCase):
                 self.assertEqual(digest(otf, tag), digest(web, tag))
             self.assertEqual(otf["hmtx"]["tt_0041"][0], 540)
             self.assertEqual(otf["hmtx"]["h0_0041"][0], 971)
-        self.assertEqual(run(shape_font(path), "$root(3,a/b)$"), run(shape_font(TEMPLATE), "$root(3,a/b)$"))
+        generated = shape_font(path)
+        self.assertEqual(run(generated, "$root(3,a/b)$"), run(shape_font(TEMPLATE), "$root(3,a/b)$"))
+        # The selected Libertinus prose has ffi. Inter headings and literal
+        # JetBrains Mono code retain the three individual characters.
+        for text, count in (("ffi", 1), ("*ffi*", 1), ("_ffi_", 1), ("= ffi", 3), ("`ffi`", 3)):
+            self.assertEqual(sum(g[1] > 0 for g in run(generated, text)), count, text)
 
     def test_scale_and_synthesized_styles(self):
         regular = Face(REGULAR)

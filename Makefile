@@ -9,7 +9,7 @@ SOURCES = $(wildcard sources/*/*.otf sources/*/*.ttf sources/*/*.txt sources/*.t
 build: $(FONTS)
 
 CLASSIC = dist/typfont-classic.otf dist/typfont-classic.woff2
-$(CLASSIC) &: $(filter-out src/build.py src/variants.py,$(wildcard src/*.py)) src/cm.json sources/lm/*.otf sources/newcm/*.otf uv.lock
+$(CLASSIC) &: $(filter-out src/build.py,$(wildcard src/*.py)) src/cm.json sources/lm/*.otf sources/newcm/*.otf uv.lock
 	$(RUN) src/build.py --variant classic
 
 $(filter-out $(CLASSIC),$(FONTS)) &: $(CLASSIC) src/build.py src/variants.py $(SOURCES) pyproject.toml

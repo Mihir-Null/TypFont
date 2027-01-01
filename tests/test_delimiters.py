@@ -1,7 +1,7 @@
 """Shaping behavior of math fences, table options and escaped punctuation."""
 import unittest
 
-from shape import names, shape
+from shape import font, names, shape
 
 
 class DelimiterTests(unittest.TestCase):
@@ -60,6 +60,37 @@ class DelimiterTests(unittest.TestCase):
         self.assertEqual(self.fences(nested), ["27E8", "27E9"])
         self.assertEqual([g for g in names(nested) if g.startswith(("g0_", "g1_", "g2_"))],
                          ["g2_n1", "g2_n2", "g2_n3", "g2_n4", "g1_y"])
+
+    def test_actual_fence_geometry(self):
+        for rows in (3, 4, 6, 8, 10):
+            for template, axis in (("$vec({})$", 250), ("$ vec({}) $", 250),
+                                   ("$script(vec({}))$", 175), ("$sscript(vec({}))$", 125)):
+                source = template.format(",".join("x" * rows))
+                with self.subTest(source=source):
+                    glyphs = shape(source)[0]
+                    self.assertEqual(self.fences(source), ["0028", "0029"])
+                    self.assertEqual(len({x for g, x, _ in glyphs if g.endswith("_x")}), 1)
+                    cells = [y for g, _, y in glyphs if g.endswith("_x")]
+                    self.assertEqual(len(cells), rows)
+                    self.assertEqual(len({a - b for a, b in zip(cells, cells[1:])}), 1)
+                    for name, _, y in (glyphs[0], glyphs[-1]):
+                        bounds = font.get_glyph_extents(font.glyph_from_string(name))
+                        top = y + bounds.y_bearing
+                        bottom = top + bounds.height
+                        self.assertAlmostEqual((top + bottom) / 2, axis, delta=1)
+                        self.assertGreater(top, max(cells) + 215)
+                        self.assertLess(bottom, min(cells))
+
+    def test_adaptive_binomials_and_one_sided_widths(self):
+        small = shape("$binom(n,k)$")
+        large = shape("$binom(n/2,k/3)$")
+        self.assertEqual(small[1], 1540)
+        self.assertNotEqual(small[0][0][0], large[0][0][0])
+        self.assertEqual(shape("$norm(x)$")[1], 1368)
+        left, right = shape("$cases(x,y)$"), shape("$cases(reverse:#true,x,y)$")
+        self.assertEqual(left[1], right[1])
+        self.assertEqual(left[0][-1][1], left[1])
+        self.assertEqual(right[0][1][1], 0)
 
     def test_escaped_math_punctuation(self):
         self.assertEqual(names(r"$a\/b$"), ["g0_a", "g0_s2F", "g0_b"])

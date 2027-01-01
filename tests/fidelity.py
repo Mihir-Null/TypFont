@@ -101,6 +101,31 @@ EXAMPLES = (
 )
 
 
+# Keep the original six groups intact for comparisons to v2.0.0. Report
+# ligature-rich text and challenging delimiters independently of those groups.
+LIGATURES = (
+    "Office staff", "final flight", "traffic overflow", "efficient fiction",
+    "*Office file*", "_fluffy offline_", "= Official", "Office $x/y$ floor",
+)
+DELIMITERS = (
+    "$vec(a,b,c)$",
+    "$vec(w,x,y,z)$",
+    "$vec(a,b,c,d,e)$",
+    "$vec(a,b,c,d,e,f)$",
+    '$vec(delim: "|", x,y,z)$',
+    '$vec(delim: "[", 1,2,3,4)$',
+    "$mat(1,2;3,4;5,6)$",
+    "$mat(1;2;3;4;5)$",
+    '$mat(delim: "[", a,b;c,d;e,f)$',
+    "$mat(1/2,0;0,1/2)$",
+    "$cases(a,b,c)$",
+    "$cases(reverse: #true,a,b,c,d)$",
+    "$round((x/y)/(a/b))$",
+    "$ceil(x/(a/b))$",
+    "$norm(mat(1;2;3))$",
+    "$chevron(vec(x,y,z))$",
+)
+
 # Include ligatures, kerning pairs, diacritics and descenders. Do not strip
 # features from the reference to make its output agree with the generated font.
 GROUPS = {
@@ -111,6 +136,8 @@ GROUPS = {
     "mixed": ("If $x in RR$, then $x^2 >= 0$.", "The ratio $a/b$ is small.",
               "Area $A = pi r^2$.", "Write `x_i` for $x_i$."),
     "math": tuple(s for s in EXAMPLES if s.startswith("$")),
+    "ligatures": LIGATURES,
+    "delimiters": DELIMITERS,
 }
 
 
@@ -138,8 +165,8 @@ def path_bounds(data):
     return pen.bounds
 
 
-def native_metrics(svg):
-    """Read advance and total ink height, in em, from Typst 0.15.2 SVG.
+def native_box(svg):
+    """Read the advance and vertical ink extrema in Typst's SVG coordinates.
 
     Typst's page height ignores some ascenders and descenders. Use glyph
     contours and horizontal strokes instead of the page's height or padding.
@@ -170,10 +197,34 @@ def native_metrics(svg):
         y = float(path.attrib["transform"].removesuffix(")").split()[-1])
         half = float(path.attrib["stroke-width"]) / 2
         ys.extend([y - half, y + half])
-    return width / POINTS, (max(ys) - min(ys)) / POINTS
+    return width / POINTS, min(ys) / POINTS, max(ys) / POINTS
 
 
-def measured(font, source):
+def native_metrics(svg):
+    width, top, bottom = native_box(svg)
+    return width, bottom - top
+
+
+@cache
+def native_baseline(stem, source):
+    """Find the inline math baseline in em from the top of the Typst page.
+
+    A preceding x reveals the line baseline via its SVG transform. Check
+    that the marker preserves the equation's advance and vertical extrema.
+    """
+    marked = reference_svg(stem, "x" + source)
+    marker = ET.fromstring(marked).find("{*}g")
+    if marker is None or len(marker.findall("{*}use")) != 1:
+        raise ValueError(f"Expected a single baseline marker in {source}")
+    width, top, bottom = native_box(reference_svg(stem, source))
+    x_width, _ = native_metrics(reference_svg(stem, "x"))
+    observed = native_box(marked)
+    if any(abs(a - b) > 1e-5 for a, b in zip((width + x_width, top, bottom), observed)):
+        raise ValueError(f"The baseline marker changed equation bounds in {source}")
+    return float(marker.attrib["transform"].removesuffix(")").split()[-1]) / POINTS
+
+
+def measured_box(font, source):
     """Measure positioned CFF contours, including zero-advance math pieces."""
     buf = hb.Buffer()
     buf.add_str(source)
@@ -188,19 +239,38 @@ def measured(font, source):
         font.draw_glyph_with_pen(glyph.codepoint, TransformPen(pen, transform))
         x += pos.x_advance
     _, bottom, _, top = pen.bounds
-    return x / font.face.upem, (top - bottom) / font.face.upem
+    return x / font.face.upem, top / font.face.upem, bottom / font.face.upem
+
+
+def measured(font, source):
+    width, top, bottom = measured_box(font, source)
+    return width, top - bottom
 
 
 def sample(stem, font, source):
-    expected, height = native_metrics(reference_svg(stem, source))
-    actual, ink = measured(font, source)
-    return {
+    expected, native_top, native_bottom = native_box(reference_svg(stem, source))
+    actual, top, bottom = measured_box(font, source)
+    height, ink = native_bottom - native_top, top - bottom
+    item = {
         "source": source,
         "native_advance_em": round(expected, 6), "advance_em": round(actual, 6),
         "native_ink_height_em": round(height, 6), "ink_height_em": round(ink, 6),
+        "advance_error_em": round(abs(actual - expected), 6),
         "advance_error_pct": round(100 * abs(actual - expected) / expected, 5),
         "height_error_em": round(abs(height - ink), 6),
     }
+    if source in DELIMITERS:
+        baseline = native_baseline(stem, source)
+        ascent = baseline - native_top
+        descent = native_bottom - baseline
+        item.update(
+            native_ascent_em=round(ascent, 6), ascent_em=round(top, 6),
+            native_descent_em=round(descent, 6), descent_em=round(-bottom, 6),
+            # A shifted equation can have the right total height. Check both
+            # extremes relative to the surrounding text's baseline.
+            edge_error_em=round(max(abs(ascent - top), abs(descent + bottom)), 6),
+        )
+    return item
 
 
 def analyze(stem, label, path):
@@ -210,13 +280,20 @@ def analyze(stem, label, path):
         items = [sample(stem, font, s) for s in examples]
         widths = [item["advance_error_pct"] for item in items]
         heights = [item["height_error_em"] for item in items]
+        advances = [item["advance_error_em"] for item in items]
         groups[name] = {
+            "median_advance_error_em": round(median(advances), 6),
+            "max_advance_error_em": max(advances),
             "median_advance_error_pct": round(median(widths), 5),
             "max_advance_error_pct": max(widths),
             "median_height_error_em": round(median(heights), 6),
             "max_height_error_em": max(heights),
             "samples": items,
         }
+        if name == "delimiters":
+            edges = [item["edge_error_em"] for item in items]
+            groups[name].update(median_edge_error_em=round(median(edges), 6),
+                                max_edge_error_em=max(edges))
         print(f"{label:15} {name:10} n={len(items):2}  "
               f"median advance error {median(widths):6.3f}%  "
               f"median ink height error {median(heights):6.3f} em")
@@ -227,14 +304,17 @@ def check_limits(stem, name, stats):
     # Constrain typical and worst-case errors separately. See docs/fidelity.md.
     metrics = ("median_advance_error_pct", "max_advance_error_pct",
                "median_height_error_em", "max_height_error_em")
-    if name == "math":
-        limits = (0.4, 13, 0.01, 0.6)
+    if name == "delimiters":
+        metrics += ("median_edge_error_em", "max_edge_error_em")
+        limits = (0.12, 0.35, 0.001, 0.015, 0.001, 0.015)
+    elif name == "ligatures" and stem in ("typfont", "typfont-classic"):
+        limits = (0.01, 0.02, 0.001, 0.002)
+    elif name == "math":
+        limits = (0.27, 9, 0.002, 0.30)
     elif name == "mixed":
         limits = (0.1, 0.5, 0.005, 0.1)
     elif stem == "typfont-classic" and name in ("headings", "emphasis"):
         limits = (5, 6, 0.002, 0.005)
-    elif name == "prose" and stem in ("typfont", "typfont-classic"):
-        limits = (0.1, 2.5, 0.002, 0.005)
     else:
         limits = (0.1, 0.15, 0.002, 0.005)
     for metric, limit in zip(metrics, limits, strict=True):

@@ -232,7 +232,7 @@ textarea {
   color: var(--ink);
   font: 22px/var(--math-height, 3) var(--typfont), serif;
   text-align: center;
-  max-height: min(1lh, 60vh);
+  max-height: min(max(1lh, var(--ink-height, 0px)), 60vh);
 }
 /* Apply any necessary shaping hint to non-editable previews only. */
 :is(.samples span, #results span, .split #mirror, .comparison-ink, .specimen):not(.fit)::after {
@@ -255,6 +255,11 @@ textarea {
   padding: 10px;
 }
 .split:has(#typeset:checked) #mirror { font-size: clamp(22px, 6vw, 40px); }
+/* As in TexFont's Safari view, withhold previews until their font and
+   positioning support are ready. The source stays available while loading. */
+.loading-family :is(.samples span, #results span, #mirror, .face-mark) { visibility: hidden; }
+.loading-family textarea { font: 16px/1.7 var(--mono); }
+#vector-note { color: var(--muted); font-size: 14px; margin-top: 12px; }
 .fit { -webkit-user-select: none; user-select: none; }
 .fit i {
   display: block;
@@ -295,7 +300,7 @@ textarea {
 #link-field { font: 16px var(--mono); width: 100%; margin-top: 8px; padding: 8px; }
 #font-error { margin-top: 14px; font-size: 14px; color: #913b0d; }
 #typeset:disabled + span { cursor: default; opacity: .6; }
-body:has(#typeset:disabled) :is(.samples span, #mirror) { display: none; }
+body:has(#typeset:disabled) :is(.samples span, #mirror, #results span) { display: none; }
 body:has(#typeset:disabled) .samples code { margin-top: 16px; }
 body:has(#typeset:disabled) .readout { justify-content: end; }
 
@@ -357,7 +362,7 @@ h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04
 #specimens .specimen { border-bottom: 1px solid var(--rule); line-height: 2.6; }
 .comparison-ink {
   min-height: 1lh;
-  max-height: max(1lh, 15rem);
+  max-height: max(1lh, var(--ink-height, 0px), 15rem);
 }
 .samples {
   display: grid;
@@ -378,6 +383,7 @@ h2 { font-size: clamp(36px, 3.7vw, 48px); line-height: 1.1; letter-spacing: -.04
   white-space: pre;
   overflow-x: auto;
 }
+.samples .extended { line-height: 4.8; }
 .samples code {
   cursor: text;
   user-select: all;

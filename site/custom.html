@@ -88,6 +88,7 @@ footer {margin-bottom:32px}
 </main>
 <footer>
 <p>Math and fallback glyphs come from New Computer Modern and Latin Modern under the GUST Font License. TypFont builds on <a href="https://github.com/theblazehen/texfont">TexFont by Jasmin Le Roux</a>. <a href="https://github.com/Mihir-Null/TypFont/blob/main/docs/licenses.md">Licensing guide</a></p>
+<details><summary>Preview licenses</summary><pre><!-- preview notices --></pre></details>
 <!-- runtime -->
 </footer>
 <script>
@@ -133,6 +134,9 @@ async function show(result, family) {
   el('result').scrollIntoView({block:'nearest'});
   say('Both fonts are ready.');
   const preview = face = new FontFace('LocalPreview', result.woff2);
+  const sample = el('preview');
+  const text = sample.textContent;
+  sample.replaceChildren(text);
   try {
     await preview.load();
     if (preview !== face) return;
@@ -141,8 +145,10 @@ async function show(result, family) {
     if (pen) {
       pen.font = '100px LocalPreview';
       if (flattensFraction(pen)) {
-        say('Both fonts are ready. This browser cannot display stacked math, so the preview is hidden.');
-        return;
+        const draw = await vectorPreview(result.otf);
+        if (preview !== face) return;
+        draw(sample, text);
+        say('Both fonts are ready. The preview uses local HarfBuzz for stacked math.');
       }
     }
     el('preview').hidden = false;

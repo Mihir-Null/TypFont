@@ -47,7 +47,7 @@ function useSource(message) {
 function loadFace(option) {
   const { family } = option.dataset;
   if (faceCache.has(family)) return faceCache.get(family);
-  const loading = document.fonts.load('32px ' + family, '$a/b$').then(faces => {
+  const loading = document.fonts.load('32px ' + family, '$a/b$').then(async faces => {
     if (!faces.length) throw Error('Missing font');
     const pen = document.createElement('canvas').getContext('2d');
     const padding = TypFontPreview.padding(family);
@@ -63,8 +63,15 @@ function loadFace(option) {
     document.body.append(probe);
     const sourceWidths = probe.getBoundingClientRect().width > 2 * pen.measureText(probe.textContent).width;
     probe.remove();
-    const flat = sourceWidths && flattensFraction(pen);
-    return { family, padding, pen, sourceWidths: sourceWidths && !flat, flat };
+    if (flattensFraction(pen)) {
+      try {
+        const draw = await vectorPreview(previewFont(option.dataset.file));
+        return { family, draw };
+      } catch {
+        return { family, flat: true };
+      }
+    }
+    return { family, padding, pen, sourceWidths };
   });
   faceCache.set(family, loading);
   return loading;
@@ -80,7 +87,9 @@ function applyFace(element, face) {
 // selector requests full shaping for spaces. It never enters the textarea,
 // example code, clipboard, shared URL or draft.
 function fitPreview(preview, text, face = currentFace) {
-  preview.classList.toggle('fit', !!face?.sourceWidths);
+  preview.classList.toggle('fit', !!(face?.sourceWidths || face?.draw));
+  preview.style.removeProperty('--ink-height');
+  if (face?.draw) return face.draw(preview, text);
   if (!face?.sourceWidths) {
     preview.textContent = text;
     return;
@@ -130,6 +139,7 @@ async function selectFamily() {
   const option = families.get(variant.value);
   const { file } = option.dataset;
   editor.setAttribute('aria-busy', 'true');
+  document.documentElement.classList.add('loading-family');
   markSelected();
 
   // Keep the installation instructions in sync even if rendering fails.
@@ -145,8 +155,10 @@ async function selectFamily() {
   // A slower request may finish after the user has picked another family.
   if (variant.value !== option.value) return;
   editor.setAttribute('aria-busy', 'false');
+  document.documentElement.classList.remove('loading-family');
+  document.querySelector('#vector-note').hidden = !face?.draw;
   currentFace = face;
-  editor.classList.toggle('split', !!(face?.padding || face?.sourceWidths));
+  editor.classList.toggle('split', !!(face?.padding || face?.sourceWidths || face?.draw));
   if (!face) {
     useSource('TypFont ' + option.text + ' couldn’t load. Choose another font or reload the page to retry.');
     return;
@@ -184,6 +196,8 @@ function createCard(option) {
   loadFace(option).then(face => {
     card.face = face;
     applyFace(article, face);
+    const specimen = article.querySelector('.specimen');
+    if (!face.flat) fitPreview(specimen, specimen.textContent, face);
     if (face.flat) {
       loading.textContent = 'Math preview unavailable in this browser.';
       card.ink.hidden = true;
@@ -276,6 +290,7 @@ if (document.fonts) {
   document.querySelector('#close-compare').addEventListener('click', toggleComparison);
   document.querySelector('.family-controls').hidden = false;
   // WebKit may resolve load() to an empty array while applying the stylesheet.
+  document.documentElement.classList.add('loading-family');
   document.fonts.ready.then(selectFamily);
 }
 

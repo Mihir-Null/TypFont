@@ -25,13 +25,15 @@ jobs:
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - run: uv sync --frozen
       - run: make test
-      - name: Compare size and shaping latency with v1.0.0
+      - name: Check positions across four HarfBuzz versions
+        run: uv run --frozen tests/shapers.py
+      - name: Compare size and shaping latency with v2.0.0
         if: github.repository == 'Mihir-Null/TypFont' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          gh release download v1.0.0 --pattern 'typfont.otf' --pattern 'typfont.woff2' --dir "$RUNNER_TEMP/baseline"
+          gh release download v2.0.0 --pattern '*.otf' --pattern '*.woff2' --dir "$RUNNER_TEMP/baseline"
           uv run --frozen tests/benchmark.py "$RUNNER_TEMP/baseline" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run --frozen playwright install --with-deps chromium firefox webkit
       - name: Test native Linux shaping

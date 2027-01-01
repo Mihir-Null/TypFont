@@ -2,6 +2,7 @@
 by Jasmin Le Roux (MIT). See NOTICE.md for origins and font licenses.
 """
 import bisect
+from functools import partial
 import itertools
 import json
 import string
@@ -15,7 +16,7 @@ from fontTools.otlLib import builder as ob
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
-from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib import TTFont, newTable, woff2
 from fontTools.ttLib.tables import otTables as ot
 import uharfbuzz as hb
 
@@ -25,6 +26,7 @@ import markup
 import placement
 from typst_symbols import BB_HOLES, direct_symbols
 from engine import Engine, layout_table
+from variants import install_classic_ligatures
 
 UNIT = 10  # horizontal resolution, font units
 
@@ -292,7 +294,7 @@ def token(name, cls, parts, center=False):
 
 def mg(ch):
     cp = ord(ch) if isinstance(ch, str) else ch
-    return cmaps["math"].get(0x2225 if cp == 0x2016 else cp)  # TeX's \\| is this wide
+    return cmaps["math"].get(cp)
 
 
 char_tok = {}  # text glyph -> token
@@ -453,8 +455,35 @@ for c in frontend.ROOT_INDICES:
 LIMTOK = {cmd_tok[c] for c in [*S.BIGOPS, *S.LIMFUNCS, *S.SPLIT]}
 
 # --- delimiters and radicals -------------------------------------------------
-DTOT = [500, 700, 1000, 1200, 1800, 2400, 3000, 3600, 4200, 4800, 5400, 6000, 6600, 7200]  # TeX's sizes
-DMIN = [2, 2, 1, 0]
+# Each slot stores a target height and optical scale. The first seven
+# retain the original big-delimiter and binomial indices. Add the sizes
+# that TeX skips but Typst selects from New Computer Modern's MATH table.
+STEPS = (1000, 1100, 1200, 1450, 1734, 1800, 2100, 2400, 2504, 3000)
+SIZES = [(500, .5), (700, .7), *((n, 1.) for n in (1000, 1200, 1800, 2400, 3000))]
+for scale in (1., .7, .5):
+    for amount in STEPS:
+        pair = (round(amount * scale), scale)
+        if pair not in SIZES:
+            SIZES.append(pair)
+    # Fine height steps for extensible fences, coarser at script sizes.
+    gap = 125 if scale == 1 else 250
+    end = 8750 if scale == 1 else 4250
+    steps = set(range(round(3000 * scale) + gap, end + 1, gap))
+    # Include the unrounded height of ordinary 3–10 row tables. The
+    # minimum em box of the cell font is 0.996 em, with a 0.2 em row gap.
+    # At script sizes the cell font bottoms out at scriptscript size.
+    for s in STY:
+        if scale != SCALE[s]:
+            continue
+        for rows in range(3, 11):
+            target = round(1.1 * (996 * SCALE[min(s + 1, SS)] * rows + 200 * scale * (rows - 1)))
+            if target > 3000 * scale:
+                near = min(steps, key=lambda x: (abs(x - target), x))
+                if abs(near - target) < gap / 2:
+                    steps.remove(near)
+                steps.add(target)
+    SIZES.extend((v, scale) for v in sorted(steps))
+DTOT = [amount for amount, _ in SIZES]
 KINDS = {}  # delimiter char -> kind name
 dwidth = {}
 assembly = {g: c.GlyphAssembly.PartRecords for g, c in zip(_v.VertGlyphCoverage.glyphs, _v.VertGlyphConstruction) if c.GlyphAssembly}
@@ -465,14 +494,20 @@ def pieced(g, tot):
     rec = assembly.get(g)
     if not rec:
         return None
-    for n in range(1, 60):
+    # Allocate the same fraction of available connector travel to each
+    # joint. Never exceed a connector's length or go below MinConnectorOverlap.
+    minimum = _v.MinConnectorOverlap
+    for n in range(60):
         ps = [p for p in rec for _ in range(n if p.PartFlags & 1 else 1)]
+        if not ps:
+            continue
         lap = [min(a.EndConnectorLength, b.StartConnectorLength) for a, b in zip(ps, ps[1:])]
         full = sum(p.FullAdvance for p in ps)
-        if full - 20 * len(lap) >= tot:
+        if full - minimum * len(lap) >= tot:
             break
-    room = max(0, full - tot)
-    each = [room * x / sum(lap) for x in lap]
+    travel = sum(x - minimum for x in lap)
+    fraction = min(1, max(0, (tot - full + sum(lap)) / travel)) if travel else 0
+    each = [x - fraction * (x - minimum) for x in lap]
     y, out = 0, []
     for p, x in zip(ps, each + [0]):
         out.append((p.glyph, y - bounds("math", p.glyph)[1]))
@@ -495,26 +530,35 @@ def tall(g, tot):
     return [("math", x, Transform(kx, 0, 0, ky, 0, -ky * b[1]))], gsets["math"][x].width * kx
 
 
-# their widths in Computer Modern: text size, four larger ones, and put together from pieces
-DWIDTH = {**dict.fromkeys("()", (389, 458, 597, 736, 792, 875)), **dict.fromkeys("[]", (278, 417, 472, 528, 583, 667)), **dict.fromkeys("{}", (500, 583, 667, 750, 806, 889)),
-          **dict.fromkeys("⌊⌋⌈⌉", (444, 472, 528, 583, 639, 667)), **dict.fromkeys("⟨⟩", (389, 472, 611, 750, 806, 806)), **dict.fromkeys("/\\", (500, 578, 811, 1044, 1278, 1278))}
-
-
 def delimiter(ch):
+    """Choose real MATH variants. Keep their outlines and advances together."""
     kind = "none" if ch is None else f"{ord(ch):04X}"
     KINDS[ch] = kind
-    for i, tot in enumerate(DTOT):
-        tot = min(tot, 3000) if ch and ch in "⟨⟩/\\" else tot  # these have no taller form
+    for i, (tot, scale) in enumerate(SIZES):
         name = f"dl_{kind}_{i}"
         if ch is None:
-            draw(name, [], 120)
-            dwidth[kind, i] = 12
+            # A single fence in lr or cases consumes no space at the open end.
+            draw(name, [], 0)
+            dwidth[kind, i] = 0
             continue
-        ax = AXIS * ([0.5, 0.7][i] if i < 2 else 1)
-        parts, w0 = tall(mg(ch), tot)
-        w = DWIDTH[ch][min(i - 2, 5)] if i > 1 and ch in DWIDTH else w0
-        draw(name, [(f, g, Transform(tr[0] * w / w0, 0, 0, tr[3], tr[4] * w / w0, tr[5] + ax - tot / 2)) for f, g, tr in parts], w)
-        dwidth[kind, i] = round(w / UNIT)
+        g = mg(ch)
+        target = tot / scale
+        candidates = variants.get(g, [g])
+        x = candidates[-1]
+        for x in candidates:
+            _, y0, _, y1 = bounds("math", x)
+            if y1 - y0 >= target - 15:
+                break
+        if y1 - y0 < target - 15 and (built := pieced(g, target)):
+            pieces, height = built
+            parts = [("math", glyph, Transform(scale, 0, 0, scale, 0, scale * (y + AXIS - height / 2)))
+                     for glyph, y in pieces]
+            width = gsets["math"][pieces[0][0]].width
+        else:
+            parts = [("math", x, Transform(scale, 0, 0, scale, 0, scale * (AXIS - (y1 + y0) / 2)))]
+            width = gsets["math"][x].width
+        draw(name, parts, width * scale)
+        dwidth[kind, i] = round(width * scale / UNIT)
 
 
 for ch in list(S.DELIMS.values()) + list(S.DELIM_CMDS.values()):
@@ -538,8 +582,9 @@ for cmd, (i, cls) in S.BIG.items():
 
 # height, width, scale and rule of TeX's root signs, and which of them each style tries
 ROOTS = [(500, 549, .5, 28), (700, 657, .7, 34), (1000, 833, 1, 40), (1200, 500, .5, 20), (1500, 500, .5, 20), (1260, 700, .7, 28), (1680, 700, .7, 28), (2100, 700, .7, 28),
-         (1200, 1000, 1, 40), (1800, 1000, 1, 40), (2400, 1000, 1, 40), (3000, 1000, 1, 40), *((x, 1056, 1, 40) for x in range(3600, 6000, 600))]
-RSTY = [[2, *range(8, 16)], [2, *range(8, 16)], [1, 2, 5, 6, 7, *range(11, 16)], [0, 1, 2, 3, 4, *range(10, 16)]]
+         (1200, 1000, 1, 40), (1400, 1000, 1, 40), (1800, 1000, 1, 40), (2400, 1000, 1, 40), (3000, 1000, 1, 40), *((x, 1056, 1, 40) for x in range(3600, 6000, 600))]
+RSTY = [[2, *range(8, len(ROOTS))], [2, *range(8, len(ROOTS))],
+        [1, 2, 5, 6, 7, *range(12, len(ROOTS))], [0, 1, 2, 3, 4, *range(11, len(ROOTS))]]
 RTH = THIN
 RTOT = [x[0] for x in ROOTS]
 rwidth = {}
@@ -833,9 +878,12 @@ for d in LV:
                                **{f"c_{d}_{r}": f"c_{d}_{r}_{s}" for r in CROLES}}, []))
     e.ctx(rs, tag="styles")
     if d < DEPTH:
+        # Write to a fresh set of marks. Otherwise the first styled row
+        # can hide the table opener from the second one in a script.
         e.ctx([([{f"o_{d}_mat_{x}_{s}" for x in TABLES}],
-                {f"CR_{d}_{k}": f"CR_{d}_{row_style(k, s)}" for k in (0, 3)}, [])
+                {f"CR_{d}_{k}": mark(f"styled_row_{row_style(k, s)}") for k in (0, 3)}, [])
                for s in STY], tag="matrix row style")
+        e.simple({f"styled_row_{v}": f"CR_{d}_{v}" for v in (0, 2, 3, 4)}, "matrix row style")
 
 # =============================================================================
 # 3. Atoms: every token becomes  class marker, glyph, width digits, height, depth
@@ -893,6 +941,37 @@ for n in ["l" + x for x in ("ff", "fi", "fl", "ffi", "ffl")] + list(ALPH["rm"].v
 tokens_seen = {g for g, k in e.kind.items() if k == 3 and g.startswith(("M_", "o_", "c_", "vo_", "vc_", "ok_", "c0_"))} - {"M_nul", "M_space"}
 e.ctx([([x], m, []) for x, m in kerns.items()], see=tokens_seen, tag="kerns")
 
+# A cell's return movement is measured in 10-unit steps. When the
+# complete cell is a single atom, cancel the difference from its actual
+# advance. Otherwise even repeated x's march sideways down a column.
+cell_rules = []
+cell_ends = {g for g in tokens_seen if g.startswith("c_") and "_cell_" in g}
+for d, s in itertools.product(LV, STY):
+    starts = {f"o_{d}_cell_{x}_{k}_{s}" for x in ("c", "l") for k in range(MAT[x][0])}
+    corrections = {}
+    for n in tokens:
+        z = SIZE[s]
+        g = f"g{z}_{n}"
+        if g not in advance or (n, z) in glyph_of:
+            continue
+        width = metrics[n, z][0]
+        # For a standalone variable use the full advance and italic
+        # correction of the optical variant selected by the MATH font.
+        if n in MI:
+            source = sized(mg(MI[n]), z)
+            native = gsets["math"][source].width + italic.get(source, 0)
+            width = round(native * SCALE[s] / UNIT)
+        residual = width * UNIT - advance[g]
+        if not residual or (n not in MI and abs(residual) > UNIT / 2):
+            continue
+        delta = f"k_cell_{residual}"
+        if delta not in e.kind:
+            draw(delta, [], max(0, residual))
+            exits[delta] = (residual, 0)
+        corrections["M_" + n] = ["M_" + n, delta, *digits(d, width - metrics[n, z][0])]
+    cell_rules.append(([starts], corrections, [cell_ends]))
+e.ctx(cell_rules, see=tokens_seen, tag="single-cell advance")
+
 # A quoted space must be distinguishable from kerning of the same width.
 word_space = "M_sp_" + C(" ")
 quoted_space = draw("k_quoted", [], SPC[word_space] * UNIT)
@@ -940,7 +1019,6 @@ for d, s in itertools.product(LV0, STY):
 e.ctx(rs, see={x for x in e.kind if x[:2] in ("o_", "c_") and x[-1] in "0123" and x.count("_") >= 3}, tag="atoms")
 
 m = {f"ok_{x}": ["OP_0"] for x in "DT"}
-BDL = [5, 3, 2, 1]  # \\binom's parentheses: index into DTOT, by style
 NDS = 10  # Typst leaves 0.10 em of padding on each side of a fraction.
 
 
@@ -964,11 +1042,10 @@ PH = lambda f: [mark(f"{f}_{j}") for j in J]
 for d, s in itertools.product(LV, STY):
     p = d - 1
     z = [f"OP_{d}"] + zero(d)
-    nds = NDS
+    nds = round(NDS * SCALE[s])
     m[f"o_{d}_num_{s}"] = [kern(nds)] + digits(p, nds) + [mark(f"Prn_{s}")] + PH(f"wait{d}_S") + z
     m[f"o_{d}_den_{s}"] = m[f"o_{d}_bden_{s}"] = z
-    lp, rp = (f"dl_{KINDS[c]}_{BDL[s]}" for c in "()")
-    m[f"o_{d}_bnum_{s}"] = [lp] + digits(p, dwidth[KINDS["("], BDL[s]]) + [mark(f"Prn_{s + 4}")] + PH(f"wait{d}_S") + z
+    m[f"o_{d}_bnum_{s}"] = ["L_0028", kern(nds)] + digits(p, nds) + [mark(f"Prn_{s + 4}")] + PH(f"wait{d}_S") + z
     for r, like in (("dnum", D), ("tnum", max(T, s))):
         m[f"o_{d}_{r}_{s}"] = [kern(nds)] + digits(p, nds) + [f"Prn_{like}"] + PH(f"wait{d}_S") + z
         m[f"o_{d}_{DENS[r]}_{s}"] = z
@@ -987,7 +1064,7 @@ for d, s in itertools.product(LV, STY):
         m[f"o_{d}_ar_{a}_{s}"] = [cmark(cls, p, s)] + affix(pre, p, s) + z
     m[f"o_{d}_ar_boxed_{s}"] = [cmark("o", p, s), kern(FBOX)] + z + digits(d, 2 * FBOX)
     for x, (_, _, before, _) in TABLES.items():
-        m[f"o_{d}_mat_{x}_{s}"] = [cmark("o", p, s)] + ([kern(before)] + digits(p, before) if before else []) + [mark("PY0")] + z
+        m[f"o_{d}_mat_{x}_{s}"] = [cmark("o", p, s)] + ([kern(before)] + digits(p, before) if before else []) + [move(AXIS * (SCALE[s] - 1)), mark(f"axis_{d}_{s}"), mark("PY0")] + z
     for x, (n, al, gap, cs) in MAT.items():
         for k in range(n):
             # Typst uses half the surrounding em between columns.
@@ -1073,13 +1150,18 @@ ROW_GAP = [200, 650, 200, 140, 100]
 
 def pitch(x, u, v):
     """Baseline separation in VM units, including extra room for tall cells."""
+    # Round the combined pitch once for ordinary rows. At 0.5 em,
+    # independently rounding ascent, descent and gap loses a full step.
+    height, depth = STRUT[x]
+    if x != 1 and u == round(depth / VM) and v == round(height / VM):
+        return round((height + depth + ROW_GAP[x]) / VM)
     return u + v + round(ROW_GAP[x] / VM)
 
 
 SKIPS = 2 * NM + round(max(ROW_GAP) / VM)
 # Only the box dimensions saturate. Keep the full displacement to
 # center the table, but share height/depth pairs across all top rows.
-NSUM = 300
+NSUM = 400
 mark("VS", "TV", "PY", *(f"{f}_{x}" for f in ("RWHr", "RWDr") for x in range(5)))
 for x in range(5):
     mark(f"SK_{x}")
@@ -1136,8 +1218,8 @@ mark("Vu", "Vx", "Kf", "ONE", "TWO")
 SUPU = [413, 363, 302, 202, 289, 289, 200, 147]  # the last four are cramped
 SUBU = [150, 150, 100, 100]
 SUB2 = [247, 247, 200, 200]
-NUMU = [677, 394, 269, 194, 677, 444, 330, 252]
-DENU = [686, 345, 241, 266] * 2
+NUMU = [677, 394, 276, 197, 677, 444, 311, 222]
+DENU = [686, 345, 242, 173] * 2
 FCLR = [120, 40, 28, 20] * 2
 RCLR = [148, 50, 35, 25]
 KSS = 5
@@ -1334,6 +1416,25 @@ def place_scripts():
         SHIFTS.append(len(e.main) - 1)
 
 
+def table_sizes(s):
+    # Keep the complete measured height through to the fence. Using the
+    # height and depth of a surrounding box would round twice and cap each
+    # side at 4.02 em. Shortfall only applies to the ready-made variants.
+    scale = SCALE[s]
+    options = sorted((n, i) for i, (n, sc) in enumerate(SIZES) if sc == scale)
+    limits = [(n + 100 * scale if n <= 3000 * scale else (n + next_n) / 2, i)
+              for (n, i), (next_n, _) in zip(options, options[1:])]
+    for v in range(NSUM):
+        size = next((i for limit, i in limits if v * VM * 1.1 <= limit), options[-1][1])
+        yield mark(f"table_size_{size}")
+
+
+TABLE_SIZES = [list(table_sizes(s)) for s in STY]
+
+
+forward_columns = {}
+
+
 def matrix(d):
     """Rows of the matrices at level d, then columns of those one level up."""
     p = d - 1
@@ -1352,7 +1453,9 @@ def matrix(d):
     mark(f"BX_{p}", *(f"PYt_{v}" for v in range(NSUM)))
     e.simple({f"PY2_{a}": [f"PY1_{a}", f"PY2_{a}", f"BX_{p}"] for a in range(TOT)}, "centring")
     e.ctx([([f"SKF_{h}"], {**{f"PY1_{a}": f"PYv_{max(0, min(TOT - 1, a - h + NM))}" for a in range(TOT)}, **{f"PY2_{a}": f"PYt_{min(NSUM - 1, a + h)}" for a in range(TOT)}}, []) for h in range(NM)], tag="centring")
-    e.simple({f"PYt_{v}": [f"HR_{p}_{idx(v * VM / 2 + AXIS)}", f"DR_{p}_{idx(v * VM / 2 - AXIS)}"] for v in range(NSUM)}, "centring")
+    e.ctx([([f"axis_{d}_{s}"], {f"PYt_{v}": [f"HR_{p}_{idx(v * VM / 2 + AXIS * SCALE[s])}",
+                                    f"DR_{p}_{idx(v * VM / 2 - AXIS * SCALE[s])}", TABLE_SIZES[s][v]]
+                               for v in range(NSUM)}, []) for s in STY], tag="table extents")
     e.ctx([([], {"PY0": move(AXIS + (v - NM) * VM // 2)}, [f"PYv_{v}"]) for v in range(TOT)], tag="raise matrix")
     e.simple({f"PYv_{v}": move(-(AXIS + (v - NM) * VM // 2)) for v in range(TOT)}, "lower matrix")
     # columns: compare widths digit by digit from the top, row after row
@@ -1384,6 +1487,26 @@ def matrix(d):
         W = [{f"w{k}_{j}_{v}" for v in HEX} for j in J]
         after = {0: [W[2], W[1]], 1: [W[0], W[2]], 2: [W[1], W[0]]}
         e.reverse([({f"w{k}_{j}": f"w{k}_{j}_{v}"}, after[j] + [f"w{k}_{j}_{v}"]) for j in J for v in HEX], tag=f"tell column {k}")
+        # DirectWrite may ignore reverse chaining. A forward search only
+        # sees cells whose width the reverse lookup has not filled. Keep
+        # this bounded as in TexFont 2.2 (733ac87), up to nine rows.
+        if k in forward_columns:
+            e.again(forward_columns[k])
+            continue
+        forward_columns[k] = len(e.main)
+        unresolved = [f"w{k}_{j}" for j in J]
+        tell = []
+        for j in J:
+            # As the search moves right-to-left through the digits, the
+            # lower digits of a later row may already have their values.
+            partial_row = [({unresolved[i]} | W[i]) if i < j else {unresolved[i]} for i in J]
+            before = [W[1] | {unresolved[1]}] if not j else []
+            suffix = partial_row[:j][::-1]
+            for distance in range(9):
+                for v in HEX:
+                    ahead = suffix + partial_row[::-1] * distance + W[:j:-1] + [f"w{k}_{j}_{v}"]
+                    tell.append((before, {unresolved[j]: f"w{k}_{j}_{v}"}, ahead))
+        e.ctx(tell, tag=f"forward column {k}")
     wany = [{f"w{k}_{j}_{v}" for k in range(KMAX) for v in HEX} for j in J]
     raw = {f"F{k}_{j}" for k in range(KMAX) for j in J}
     e.ctx([([{f"w{k}_{j}_{v}" for k in range(KMAX)}] + [wany[i] for i in reversed(range(j))], {f"{f}_{j}": val(f, j, v) for f in ("V", "q")}, [])
@@ -1434,14 +1557,14 @@ for d in reversed(LV):
     bx = mark(f"BX_{p}")
     mark("NB", "YB", "TH_48", "TH_34", "TH_24")
     for s in STY:
-        nds, kss = NDS, KSS
+        nds, kss = round(NDS * SCALE[s]), KSS
         z = SIZE[s]
         box = PH("O")
         m[f"c_{d}_ord_{s}"] = box + ["OH", "OD", mark("ICa"), mark("SWa")]
         for r in ("inD", "inT", "inS", "inU"):
             m[f"c_{d}_{r}_{s}"] = box + ["OH", "OD", bx]
         for x, (*_, after) in TABLES.items():
-            m[f"c_{d}_mat_{x}_{s}"] = PH("KW") + box + ([kern(after)] + digits(p, after) if after else [])
+            m[f"c_{d}_mat_{x}_{s}"] = PH("KW") + box + [move(AXIS * (1 - SCALE[s]))] + ([kern(after)] + digits(p, after) if after else [])
         for x, (n, al, *_ ) in MAT.items():
             for k in range(n):
                 m[f"c_{d}_cell_{x}_{k}_{s}"] = PH("CW") + [f"n{k}_{j}" for j in reversed(J)] + [f"w{k}_{j}" for j in reversed(J)] + PH("V") + \
@@ -1451,9 +1574,8 @@ for d in reversed(LV):
         m[f"c_{d}_den_{s}"] = PH("M") + ["MH", "MD"] + PH("U") + PH("Z") + PH("Tb") + [f"Vdx_{s}", mark("YB"), mark(f"TH_{THIN[s]}")] + PH("B") + \
             [move(-AXIS * SCALE[s]), kern(nds)] + digits(p, nds) + PH("F") + [f"FH_{s}", f"FD_{s}"]
         m[f"c_{d}_bnum1_{s}"] = PH("N") + ["NH", "ND"] + PH("Sb") + [f"Vn_{s + 4}", f"Vd_{s + 4}"] + PH("T")
-        kind = KINDS[")"]
         m[f"c_{d}_bden_{s}"] = PH("M") + ["MH", "MD"] + PH("U") + PH("Z") + PH("Tb") + [f"Vdx_{s + 4}"] + ["NB"] + PH("B") + \
-            [move(-AXIS * SCALE[s]), f"dl_{kind}_{BDL[s]}"] + digits(p, dwidth[kind, BDL[s]]) + PH("F") + [f"FH_{s + 4}", f"FD_{s + 4}"]
+            [move(-AXIS * SCALE[s]), kern(nds)] + digits(p, nds) + ["R_0029"] + PH("F") + [f"FH_{s + 4}", f"FD_{s + 4}", mark(f"LZB_{s}")]
         m[f"c_{d}_rad_{s}"] = PH("R") + ["RH", "RD", f"Rv_{s}", mark(f"Re_{s}"), f"Rz_{s}", mark(f"TH_{RTH[s]}")] + PH("RB") + [mark("Rf"), f"Rw_{s}"] + box + [mark(f"OHq_{s}"), "ODr"]
         for r, like in (("dnum", D), ("tnum", max(T, s))):
             m[f"c_{d}_{NUM1[r]}_{s}"] = PH("N") + ["NH", "ND"] + PH("Sb") + [f"Vn_{like}", f"Vd_{like}"] + PH("T")
@@ -1557,9 +1679,9 @@ for d in reversed(LV):
     look_ahead("MH", lambda v: {f"Vd_{s}": move(-rden(v, s)) for s in range(8)})
     look_back("MH", lambda v: {f"Vdx_{s}": move(round(rden(v, s)) + round(AXIS * SCALE[s % 4])) for s in range(8)})
     look_back("NH", lambda v: {f"FH_{s}": f"FHt_{s}_{v}" for s in range(8)})
-    look_back("ND", lambda v: {f"FHt_{s}_{h}": f"OH_{idx(max(rnum(v, s) + HV[h], DTOT[BDL[s - 4]] / 2 + AXIS if s > 3 else 0))}" for s in range(8) for h in range(NV)})
+    look_back("ND", lambda v: {f"FHt_{s}_{h}": f"OH_{idx(rnum(v, s) + HV[h])}" for s in range(8) for h in range(NV)})
     look_back("MD", lambda v: {f"FD_{s}": f"FDt_{s}_{v}" for s in range(8)})
-    look_back("MH", lambda v: {f"FDt_{s}_{h}": f"OD_{idx(max(rden(v, s) + HV[h], DTOT[BDL[s - 4]] / 2 - AXIS if s > 3 else 0))}" for s in range(8) for h in range(NV)})
+    look_back("MH", lambda v: {f"FDt_{s}_{h}": f"OD_{idx(rden(v, s) + HV[h])}" for s in range(8) for h in range(NV)})
 
     # --- one thing over or under another
     G = {k: {f"{k}_{v}" for v in range(NV)} for k in ("GNH", "GMH")}
@@ -1579,20 +1701,49 @@ for d in reversed(LV):
     look_back("GD", lambda v: {"Vx1": move(-(367 + above(v))), **{k: x for z in range(3) for k, x in ((f"Vu1_{z}", move(-(HV[v] + 3.5 * THIN[z + 1]))), (f"Vu2_{z}", move(HV[v] + 3.5 * THIN[z + 1])), (f"ODu_{z}", f"OD_{idx(HV[v] + 5 * THIN[z + 1])}"))}})
     look_back("RH", lambda v: {**{k: x for z in range(3) for k, x in ((f"Vo1_{z}", move(HV[v] + 3.5 * THIN[z + 1])), (f"Vo2_{z}", move(-(HV[v] + 3.5 * THIN[z + 1]))), (f"OHv_{z}", f"OH_{idx(HV[v] + 5 * THIN[z + 1])}"))}, "OHx": f"OH_{idx(HV[v] + 667)}"})
 
-    # --- \left \right
-    rs = []
-    for i, tot in enumerate(DTOT):
-        lim = min(tot / 1.802, (tot + 500) / 2)
+    # A binomial uses the stack's full height, with no balancing around
+    # the axis. Compile that addition once for all nesting depths.
+    if d == DEPTH:
+        binomial = len(e.main)
+        look_back("OH", lambda h: {f"LZB_{s}": mark(f"binomial_{s}_{h}") for s in STY})
+        stack_sizes = {}
         for s in STY:
-            if i >= DMIN[s]:
-                ax = AXIS * SCALE[s]
-                last = i == len(DTOT) - 1
-                rs.append(([{f"OH_{h}" for h in range(NV) if last or HV[h] - ax <= lim + 4},
-                            {f"OD_{h}" for h in range(NV) if last or HV[h] + ax <= lim + 4}], {f"LZ_{s}": f"LZv_{i}"}, []))
+            options = sorted((n, i) for i, (n, sc) in enumerate(SIZES) if sc == SCALE[s])
+            for h in range(NV):
+                for v in range(NV):
+                    target = HV[h] + HV[v]
+                    i = next((i for n, i in options if target < n + 95 * SCALE[s]), options[-1][1])
+                    stack_sizes.setdefault(v, {})[f"binomial_{s}_{h}"] = f"LZv_{i}"
+        look_back("OD", stack_sizes.__getitem__)
+    else:
+        e.again(binomial)
+        e.again(binomial + 1)
+    # A table always ends with its own right delimiter and fence marker.
+    # An enclosing lr uses its own axis-balanced content dimensions.
+    Rs = {f"R_{k}" for k in KINDS.values()}
+    e.ctx([([f"table_size_{i}", Rs, "table_fence"], {f"LZ_{s}": f"LZv_{i}" for s in STY}, [])
+           for i in range(len(SIZES)) if f"table_size_{i}" in e.kind], tag="table fences")
+    rs = []
+    for s in STY:
+        scale = SCALE[s]
+        options = sorted((n, i) for i, (n, sc) in enumerate(SIZES) if sc == scale)
+        for j, (tot, i) in enumerate(options):
+            last = j == len(options) - 1
+            limit = tot + 100 * scale if tot <= 3000 * scale or last else (tot + options[j+1][0]) / 2
+            ax = AXIS * scale
+            radius = limit / 2
+            rs.append(([{f"OH_{h}" for h in range(NV) if last or HV[h] - ax <= radius - 5},
+                        {f"OD_{h}" for h in range(NV) if last or HV[h] + ax <= radius - 5}],
+                       {f"LZ_{s}": f"LZv_{i}"}, []))
     e.ctx(rs, tag="delimiter size")
     e.reverse([({f"Mi_{d}_{k}": f"dl_{k}_{i}" for k in KINDS.values() if f"Mi_{d}_{k}" in e.kind}, [f"LZv_{i}"]) for i in range(len(DTOT))], tag="middle delimiters")
+    # DirectWrite can skip reverse chaining. A forward pass supports
+    # up to three mids, including when nested inside another pair.
+    mids = {f"Mi_{d}_{k}" for k in KINDS.values() if f"Mi_{d}_{k}" in e.kind}
+    if mids:
+        e.ctx([([], {g: f"dl_{g.split('_')[-1]}_{i}" for g in mids}, [mids] * ahead + [f"LZv_{i}"])
+               for ahead in range(3) for i in range(len(DTOT))], tag="forward middle delimiters")
     LR = {f"{x}_{k}" for x in "LR" for k in KINDS.values()}
-    Rs = {f"R_{k}" for k in KINDS.values()}
     rs = []
     for i in range(len(DTOT)):
         def use(x): return {f"{x}_{k}": [f"dl_{k}_{i}"] + digits(p, dwidth[k, i]) for k in KINDS.values()}
@@ -1606,7 +1757,7 @@ for d in reversed(LV):
             rs.append(([anyv("H", 0), {val("H", 1, v) for v in HEX if v > lo // 16 or not i}, anyv("H", 2)], {f"PW_{a}_{z}": g}, []))
             rs.append(([{val("H", 0, v) for v in HEX if v >= lo % 16}, val("H", 1, lo // 16), anyv("H", 2)], {f"PW_{a}_{z}": g}, []))
     e.ctx(rs, tag="wide accents")
-    middle = lambda i: (.5 if i == 0 else .7 if i == 1 else 1) * AXIS
+    middle = lambda i: SIZES[i][1] * AXIS
     e.simple({f"LZv_{i}": [mark(f"LZh_{i}"), mark(f"LZd_{i}"), bx] for i in range(len(DTOT))}, "delimiter box")
     look_back("OH", lambda v: {f"LZh_{i}": f"HR_{p}_{max(v, idx(tot / 2 + middle(i)))}" for i, tot in enumerate(DTOT)}, tag="delimiter box")
     look_back("OD", lambda v: {f"LZd_{i}": f"DR_{p}_{max(v, idx(tot / 2 - middle(i)))}" for i, tot in enumerate(DTOT)}, tag="delimiter box")
@@ -1844,7 +1995,7 @@ def main(out="dist/typfont-classic"):
     cs, metricsH = {}, {}
     for g in e.order:
         w = advance.get(g, 0) if g != ".notdef" else 500
-        pen = T2CharStringPen(w, None)
+        pen = T2CharStringPen(w or None, None)
         for part in outline.get(g, []):
             if part[0] == "rect":
                 _, x0, y0, x1, y1 = part
@@ -1855,11 +2006,11 @@ def main(out="dist/typfont-classic"):
         cs[g] = pen.getCharString()
         metricsH[g] = (w, 0)
     fb.setupCFF("TypFontClassic-Regular", {"FullName": "TypFont Classic", "FamilyName": "TypFont Classic"}, cs, {})
-    placement.share_outlines(fb.font["CFF "].cff.GlobalSubrs, cs.values())
+    placement.share_outlines(fb.font["CFF "].cff.GlobalSubrs, cs, metricsH)
     fb.setupHorizontalMetrics(metricsH)
     fb.setupHorizontalHeader(ascent=1050, descent=-550)
     fb.setupNameTable({"familyName": "TypFont Classic", "styleName": "Regular", "psName": "TypFontClassic-Regular", "fullName": "TypFont Classic",
-                       "uniqueFontIdentifier": "TypFont Classic 2.0", "version": "Version 2.000",
+                       "uniqueFontIdentifier": "TypFont Classic 2.1", "version": "Version 2.100",
                        "copyright": "Derived from New Computer Modern (Antonis Tsolomitis) and Latin Modern (B. Jackowski and J. M. Nowacki).",
                        "description": "Typst math in OpenType. Based on TexFont by Jasmin Le Roux (https://github.com/theblazehen/texfont). Modified outlines and new math shaping rules. See NOTICE.md at https://github.com/Mihir-Null/TypFont.",
                        "licenseDescription": "Outlines from New Computer Modern and Latin Modern. This font is released under the GUST Font License.",
@@ -1868,16 +2019,23 @@ def main(out="dist/typfont-classic"):
     fb.setupOS2(sTypoAscender=1050, sTypoDescender=-550, sTypoLineGap=0, usWinAscent=1050, usWinDescent=550,
                 fsSelection=0xC0, fsType=8, version=4, sxHeight=431, sCapHeight=683)
     fb.font["OS/2"].recalcCodePageRanges(fb.font)
-    fb.font["head"].fontRevision = 2.0
+    fb.font["head"].fontRevision = 2.1
     fb.setupPost()
     print("Compiling OpenType layout tables", flush=True)
     gsub, gdef = e.build(["ccmp"])
     fb.font["GSUB"], fb.font["GDEF"] = gsub, gdef
     fb.font["GPOS"] = gpos(fb.font)
+    install_classic_ligatures(fb.font)
     print(f"{len(e.order)} glyphs, {len(e.main)} + {len(e.pools)} lookups, {sum(len(p) for k, p, _, _ in e.main if k in ('ctx', 'base'))} rules, {time.time()-t0:.1f}s", flush=True)
     fb.save(out + ".otf")
     fb.font.flavor = "woff2"
-    fb.save(out + ".woff2")
+    # TexFont 2.2 uses long Brotli blocks for repeated layout data.
+    compress = woff2.brotli.compress
+    try:
+        woff2.brotli.compress = partial(compress, lgblock=24)
+        fb.save(out + ".woff2")
+    finally:
+        woff2.brotli.compress = compress
     print({x: Path(out + x).stat().st_size for x in (".otf", ".woff2")}, f"{time.time()-t0:.1f}s")
 
 

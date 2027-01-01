@@ -1,5 +1,5 @@
 """Smoke-test the shipped WOFF2 and exercise real browser editing behavior."""
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -9,6 +9,7 @@ from threading import Thread
 from time import monotonic, sleep
 from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZipFile
+import zlib
 
 import uharfbuzz as hb
 from playwright.sync_api import sync_playwright
@@ -23,9 +24,10 @@ FONTS = {"libertinus": "typfont", "classic": "typfont-classic",
 def check_downloads():
     filenames = {f"{stem}.{ext}" for stem in FONTS.values() for ext in ("otf", "woff2")}
     expected = {"LICENSE", "GUST-FONT-LICENSE.txt", "LPPL-1.3c.txt", "NOTICE.md", "README.md"} | filenames
+    expected.add("HarfBuzz-LICENSE.txt")
     with ZipFile("dist/typfont.zip") as archive:
         inputs = {"src/build.py", "src/frontend.py", "src/placement.py", "src/cm.json",
-                  "tests/test_placement.py", "tools/package.py", "tools/metrics.py",
+                  "tests/test_placement.py", "tools/package.py", "tools/metrics.py", "tools/preview_runtime.py",
                   "docs/upstream.md", "Makefile", "uv.lock", "pyproject.toml", "site/shaping.js"}
         assert expected | inputs <= set(archive.namelist())
         for filename in filenames:
@@ -34,9 +36,15 @@ def check_downloads():
     with ZipFile("dist/typfont-demo.zip") as archive:
         assert expected | {"index.html", "style.css", "editor.js", "shaping.js", "typfont.zip"} <= set(archive.namelist())
         assert archive.testzip() is None
+        assert archive.read("harfbuzz.js") == Path("_site/harfbuzz.js").read_bytes()
         css = archive.read("style.css")
         for stem in FONTS.values():
             assert b64encode(archive.read(stem + ".woff2")) in css
+            name = stem + "-preview.js"
+            pack = archive.read(name)
+            assert pack == (Path("_site") / name).read_bytes()
+            encoded = pack.split(b'"')[-2]
+            assert zlib.decompress(b64decode(encoded)) == archive.read(stem + ".otf")
         assert archive.read("typfont.zip") == Path("dist/typfont.zip").read_bytes()
 
 
@@ -54,19 +62,10 @@ def check_finder(page):
     assert page.locator("#more").is_hidden()
 
 
-def check_ink(page):
-    """Detect engines that report correct advances but flatten all y offsets."""
-    page.evaluate("""() => {
-      const sample = document.createElement('div');
-      sample.id = 'ink';
-      sample.style.cssText = 'color:black;background:white;width:240px;text-align:center;font:100px/3 TypFont';
-      sample.textContent = '$a/b$';
-      document.body.append(sample);
-    }""")
-    ink = page.locator("#ink")
+def ink_bands(page, ink):
     png = b64encode(ink.screenshot()).decode("ascii")
     # Decode the screenshot in the browser, without a separate image library.
-    bands = page.evaluate("""async png => {
+    return page.evaluate("""async png => {
       const image = new Image();
       image.src = 'data:image/png;base64,' + png;
       await image.decode();
@@ -87,21 +86,59 @@ def check_ink(page):
       }
       return bands;
     }""", png)
-    ink.evaluate("node => node.remove()")
+
+
+def check_ink(page):
+    """Detect engines that report correct advances but flatten all y offsets."""
+    page.evaluate("""() => {
+      const sample = document.createElement('div');
+      sample.id = 'ink';
+      sample.style.cssText = 'color:black;background:white;width:240px;text-align:center;font:100px/3 TypFont';
+      sample.textContent = '$a/b$';
+      document.body.append(sample);
+    }""")
+    ink = page.locator("#ink")
+    bands = ink_bands(page, ink)
     if len(bands) == 1 and bands[0]["end"] - bands[0]["start"] < 80:
-        # WPE WebKit on Linux paints the fraction on one baseline. Expose
-        # editable source and a clear message in place of misleading math.
-        assert page.context.browser.browser_type.name == "webkit", bands
-        page.get_by_role("alert").filter(has_text="stacked symbols").wait_for()
-        assert page.locator("#typeset").is_disabled()
-        assert page.locator("#source").is_checked()
-        print("WebKit flattened vertical offsets. Verified the source-only fallback.")
-        return False
+        # The page must produce real positioned glyphs even if the host
+        # flattened this font. Exercise the same renderer used by the editor.
+        assert page.locator("#vector-note").is_visible()
+        ink.evaluate('node => fitPreview(node, node.textContent)')
+        assert ink.locator('svg path').count() >= 3
+        bands = ink_bands(page, ink)
+        print("Verified a stacked HarfBuzz preview after native offsets were lost.")
+    ink.evaluate("node => node.remove()")
     assert len(bands) == 3, bands  # numerator, bar, denominator
     assert bands[1]["end"] - bands[1]["start"] < 8, bands
     assert bands[2]["end"] - bands[0]["start"] > 85, bands
     assert page.locator("#typeset").is_enabled()
-    return True
+
+
+def check_vector_positions(page):
+    """The paths painted in WebKit must agree with desktop HarfBuzz."""
+    samples = ["Office affinity", "*flow* and _file_", "Rate $a/b$", "$vec(x,y,z)$",
+               "$mat(1,2;3,4;5,6;7,8)$", "$cases(reverse: #true,x,y)$"]
+    results = page.evaluate("""samples => samples.map(text => {
+      const preview = document.createElement('span');
+      fitPreview(preview, text);
+      return Array.from(preview.querySelectorAll('svg path'), path => {
+        const move = path.transform.baseVal.getItem(0).matrix;
+        return [move.e, -move.f];
+      });
+    })""", samples)
+    font = hb.Font(face)
+    for text, result in zip(samples, results, strict=True):
+        buf = hb.Buffer()
+        buf.add_str(text)
+        buf.guess_segment_properties()
+        hb.shape(font, buf)
+        x, expected = 0, []
+        for info, pos in zip(buf.glyph_infos, buf.glyph_positions, strict=True):
+            box = font.get_glyph_extents(info.codepoint)
+            if box and box.width and box.height:
+                expected.append([x + pos.x_offset, pos.y_offset])
+            x += pos.x_advance
+        assert expected and result == expected, (text, result, expected)
 
 
 def check_examples(page):
@@ -149,7 +186,7 @@ def check_sharing(page, url):
     other.close()
 
 
-def check_families(page, url, supported):
+def check_families(page, url):
     """Compare actual WOFF2 advances against each desktop sibling."""
     select = page.get_by_role("combobox", name="Base font")
     editor = page.locator("#formula")
@@ -180,10 +217,6 @@ def check_families(page, url, supported):
     editor.fill(text)
     for variant, stem in FONTS.items():
         card = page.locator(f'article[data-variant="{variant}"]')
-        if not supported:
-            assert card.locator(".comparison-ink").is_hidden()
-            assert card.locator(".specimen").is_visible()
-            continue
         ink = card.locator(".comparison-ink")
         assert ink.text_content().removeprefix("\uFE0E") == text
         font = hb.Font(hb.Face(hb.Blob.from_file_path(f"dist/{stem}.otf")))
@@ -260,9 +293,12 @@ def run(browser, url):
     page.evaluate("document.fonts.ready")
     assert set(font_requests) == {url + "typfont.woff2"}, font_requests
     assert page.evaluate("document.fonts.check('32px TypFont')")
-    supported = check_ink(page)
-    if supported:
-        check_examples(page)
+    vector = page.locator("#vector-note").is_visible()
+    assert page.evaluate("typeof window.TypFontLoadHarfBuzz === 'function'") == vector
+    check_ink(page)
+    if vector:
+        check_vector_positions(page)
+    check_examples(page)
     split = page.locator("#editor.split").count() > 0
     editor = page.locator("#formula")
     rendered = page.locator("#mirror") if split else editor
@@ -278,10 +314,18 @@ def run(browser, url):
             page.screenshot(path=f"dist/{prefix}playground-{width}.png", full_page=True)
 
     page.set_viewport_size({"width": 1280, "height": 800})
-    if supported:
-        # A four-row matrix is taller than the editor's normal line box.
-        editor.fill("$mat(1,2;3,4;5,6;7,8)$")
-        assert rendered.evaluate("el => el.clientHeight >= 5 * parseFloat(getComputedStyle(el).fontSize)")
+    # A four-row matrix is taller than the editor's normal line box.
+    editor.fill("$mat(1,2;3,4;5,6;7,8)$")
+    assert rendered.evaluate("el => el.clientHeight >= 5 * parseFloat(getComputedStyle(el).fontSize)")
+    if vector:
+        # A column vector has no semicolons. Its actual ink determines the
+        # preview height even when a source-based row count would miss it.
+        editor.fill("$vec(a,b,c,d,e)$")
+        assert rendered.locator("svg").count() == 1
+        assert rendered.evaluate("el => el.scrollHeight <= el.clientHeight + 1")
+        editor.fill("x" * 4097)
+        assert not rendered.locator("svg").count()
+        assert rendered.text_content() == editor.input_value()
     # A stacked fraction without the final $ is wider. Compare the pixels of
     # a keyboard edit to a fresh render to detect stale incremental shaping.
     editor.fill("")
@@ -294,6 +338,9 @@ def run(browser, url):
     complete = rendered.screenshot()
     assert editor.input_value() == "$a/b$"
     assert complete != incomplete
+    if vector:
+        bands = ink_bands(page, rendered)
+        assert len(bands) == 3, bands
     editor.press("End")
     editor.press("Backspace")
     editor.blur()
@@ -311,12 +358,12 @@ def run(browser, url):
     assert editor.input_value() == "$a/b$"
     assert "TypFont" not in editor.evaluate("e => getComputedStyle(e).fontFamily")
     examples = page.locator(".samples > div").all()
-    assert len(examples) >= 15
+    assert len(examples) >= 18
     editor.fill("$x ∈ ℝ$")
     for sample in examples:
         sample.locator("button").click()
         value = sample.locator("code").inner_text()
-        assert editor.input_value() == value and page.locator("#typeset").is_checked() == supported
+        assert editor.input_value() == value and page.locator("#typeset").is_checked()
         assert page.locator("#mirror").text_content().removeprefix("\uFE0E") == value
     page.locator("#copy").click()
     page.wait_for_function("document.querySelector('[role=status]').textContent === 'Source copied'")
@@ -338,13 +385,13 @@ def run(browser, url):
     editor.fill(block)
     assert page.locator("#source").is_checked()
     assert page.locator("#mirror").text_content().removeprefix("\uFE0E") == original
-    assert page.locator(".joined-label").is_visible() == supported
+    assert page.locator(".joined-label").is_visible()
     page.locator("#copy").click()
     page.wait_for_function("document.querySelector('[role=status]').textContent === 'Source copied'")
     assert page.evaluate("navigator.clipboard.readText()") == block
     page.get_by_role("button", name="Try aligned steps").click()
     assert editor.input_value() == original
-    assert page.locator("#typeset").is_checked() == supported
+    assert page.locator("#typeset").is_checked()
     assert page.locator(".joined-label").is_hidden()
     page.locator("#restore").click()
     assert editor.input_value() == block
@@ -352,7 +399,7 @@ def run(browser, url):
         editor.fill(text)
         assert page.locator("#mirror").inner_text().replace("\uFE0E", "") == text
     check_sharing(page, url)
-    check_families(page, url, supported)
+    check_families(page, url)
     # Simulate a browser denying clipboard access. Both fallbacks must
     # select clean text for the browser's own Copy command.
     page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
@@ -370,7 +417,9 @@ def run(browser, url):
         requests = []
         local.on("request", lambda request: requests.append(request.url))
         local.goto((Path(folder) / "index.html").as_uri())
+        local.wait_for_selector('#editor[aria-busy="false"]')
         local.evaluate("document.fonts.ready")
+        check_ink(local)
         assert local.evaluate("document.fonts.check('32px TypFont')")
         assert local.locator("#share").is_hidden()
         local.locator("#variant").select_option("classic")
@@ -381,7 +430,7 @@ def run(browser, url):
         local.wait_for_selector("#specimens .rendering[hidden]", state="detached")
         assert local.locator("#specimens .rendering:visible").count() == len(FONTS)
         check_finder(local)
-        assert all(urlsplit(request).scheme in {"file", "data"} for request in requests), requests
+        assert all(urlsplit(request).scheme in {"file", "data", "blob"} for request in requests), requests
         local.close()
 
     # In a no-script page, verify real shaping rather than mere font loading.
@@ -400,6 +449,23 @@ def run(browser, url):
       return ['$a/b$', '$a/b'].map(s => ctx.measureText(s).width);
     }""")
     assert 10 < width < 0.6 * plain, (width, plain)
+    # The new liga pass is independent of ccmp, even in a plain web page.
+    sizes = raw.evaluate("""() => {
+      const el = document.createElement('span');
+      el.style.cssText = 'position:absolute;font:100px TypFont;text-rendering:geometricPrecision';
+      document.body.append(el);
+      const widths = ['Office affinity', '$a/b$'].map(text => {
+        el.textContent = text;
+        return ['normal', 'no-common-ligatures'].map(setting => {
+          el.style.fontVariantLigatures = setting;
+          return el.getBoundingClientRect().width;
+        });
+      });
+      el.remove();
+      return widths;
+    }""")
+    assert abs(sizes[0][0] - 558.6) < 1 and abs(sizes[0][1] - 571) < 1, sizes
+    assert abs(sizes[1][0] - sizes[1][1]) < 1, sizes
     # Canvas measureText can shape each word separately. Multi-word
     # equations need the same DOM shaping context as the actual examples.
     pairs = [
@@ -411,7 +477,7 @@ def run(browser, url):
     ]
     # In engines that size multi-word runs from source, exercise the
     # adapted preview instead of expecting raw DOM measurements to match.
-    if split or not supported:
+    if split:
         pairs = [("$a/b$", "$frac(a,b)$"), ("$x^2$", "$x^(2)$")]
     widths = raw.evaluate("""pairs => {
         const probe = document.querySelector('.samples span');
@@ -446,9 +512,22 @@ def run(browser, url):
     assert blocked.locator("#source").is_checked()
     blocked.locator("#variant").select_option("classic")
     blocked.wait_for_selector('#editor[aria-busy="false"]')
-    assert blocked.locator("#typeset").is_enabled() == supported
+    assert blocked.locator("#typeset").is_enabled()
     assert blocked.locator("#formula").input_value() == "$x_i^2$"
     blocked.close()
+
+    if vector:
+        # WebAssembly/script restrictions should leave readable, editable source.
+        restricted = browser.new_page()
+        restricted.route("**/harfbuzz.js", lambda route: route.abort())
+        restricted.goto(url)
+        restricted.wait_for_selector('#editor[aria-busy="false"]')
+        assert restricted.locator("#font-error").is_visible()
+        assert restricted.locator("#typeset").is_disabled()
+        assert restricted.locator("#source").is_checked()
+        restricted.locator("#formula").fill("$a/b$")
+        assert restricted.locator("#formula").input_value() == "$a/b$"
+        restricted.close()
 
 
 if __name__ == "__main__":

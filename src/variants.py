@@ -8,6 +8,7 @@ from functools import partial
 from io import BytesIO
 from math import ceil, floor, isfinite
 from pathlib import Path
+from struct import pack, unpack_from
 import re
 
 from fontTools.misc.transform import Transform
@@ -17,6 +18,8 @@ from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables as ot
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
+from fontTools.ttLib.tables.otBase import CountReference, OTTableWriter
 
 SOURCES = Path("sources")
 TEMPLATE = Path("dist/typfont-classic.otf")
@@ -49,7 +52,15 @@ def _height(font, glyphs, letter):
     return pen.bounds[3] / font["head"].unitsPerEm
 
 
-class Face:
+class _OutlineFace:
+    def __init__(self, font):
+        self.font = font
+        self.cmap = font.getBestCmap() or {}
+        self.glyphs = font.getGlyphSet()  # default instance for variable fonts
+        self.upm = font["head"].unitsPerEm
+
+
+class Face(_OutlineFace):
     """A single text face. Never evaluate input instructions or copy layout code."""
     def __init__(self, path):
         self.path = path = Path(path)
@@ -59,18 +70,16 @@ class Face:
         with path.open("rb") as stream:
             if stream.read(4) not in (b"OTTO", b"\0\1\0\0", b"true"):
                 raise ValueError(f"{path.name}: expected a desktop TTF or OTF")
-        font = self.font = TTFont(path)
+        font = TTFont(path)
         if "OS/2" not in font or font["OS/2"].fsType not in (0, 8):
             flags = f"{font['OS/2'].fsType:#06x}" if "OS/2" in font else "unknown"
             raise ValueError(f"{path.name}: cannot use these embedding flags (fsType={flags})")
         if not any(table in font for table in ("glyf", "CFF ", "CFF2")):
             raise ValueError(f"{path.name}: no supported outlines")
-        self.cmap = font.getBestCmap() or {}
+        super().__init__(font)
         missing = ASCII.difference(self.cmap)
         if missing:
             raise ValueError(f"{path.name}: missing printable ASCII {chr(min(missing))!r}")
-        self.glyphs = font.getGlyphSet()  # default instance for variable fonts
-        self.upm = font["head"].unitsPerEm
         self.x_height = _height(font, self.glyphs, "x")
         self.cap_height = _height(font, self.glyphs, "H")
         self.label = font["name"].getDebugName(4) or path.stem
@@ -86,7 +95,7 @@ class Face:
 
 @dataclass(frozen=True)
 class Style:
-    face: Face
+    face: _OutlineFace
     scale: float
     slant: float = 0.
     weight: int = 0
@@ -95,15 +104,15 @@ class Style:
     def factor(self):
         return self.scale * 1000 / self.face.upm
 
-    def draw(self, cp, private, subrs):
+    def draw(self, name, private, subrs, *, space=False):
         glyphs = self.face.glyphs
-        glyph = glyphs[self.face.cmap[cp]]
+        glyph = glyphs[name]
         w = round(glyph.width * self.factor)
-        extra = self.weight if w and not chr(cp).isspace() else 0
+        extra = self.weight if w and not space else 0
         w += extra
         if not 0 <= w <= 16384:
-            raise ValueError(f"Unsupported advance for U+{cp:04X}")
-        pen = T2CharStringPen(w, glyphs)
+            raise ValueError(f"Unsupported advance for {name}")
+        pen = T2CharStringPen(w or None, glyphs)
         # For a missing bold companion, overprint the same outline with
         # a small horizontal offset. A supplied bold face always wins.
         for dx in ((0, extra) if extra else (0,)):
@@ -112,37 +121,36 @@ class Style:
         cs = pen.getCharString(private=private, globalSubrs=subrs)
         box = cs.calcBounds(None)
         if box and any(abs(v) > 16000 for v in box):
-            raise ValueError(f"Unsupported outline bounds for U+{cp:04X}")
+            raise ValueError(f"Unsupported outline bounds for {name}")
         return cs, w, box
 
 
-def _pair_tables(font):
-    """Yield default Latin kerning lookups, not language-specific alternates."""
-    if "GPOS" not in font:
+def _lookups(font, tag, feature_tag):
+    """Read default Latin lookups in order, excluding language-specific alternates."""
+    if tag not in font:
         return
-    table = font["GPOS"].table
+    table = font[tag].table
     scripts = {r.ScriptTag: r.Script for r in table.ScriptList.ScriptRecord}
     script = scripts.get("latn") or scripts.get("DFLT")
     if not script or not script.DefaultLangSys:
         return
     for index in script.DefaultLangSys.FeatureIndex:
         feature = table.FeatureList.FeatureRecord[index]
-        if feature.FeatureTag != "kern":
+        if feature.FeatureTag != feature_tag:
             continue
         for i in dict.fromkeys(feature.Feature.LookupListIndex):
             lookup = table.LookupList.Lookup[i]
-            if lookup.LookupType not in (2, 9):
-                continue
-            pairs = [getattr(st, "ExtSubTable", st) for st in lookup.SubTable]
-            yield [st for st in pairs if isinstance(st, ot.PairPos)]
+            yield [getattr(st, "ExtSubTable", st) for st in lookup.SubTable]
 
 
 def _kern(face, names):
     """Read horizontal pair adjustments for represented glyphs only."""
     pairs = {}
-    for tables in _pair_tables(face.font):
+    for tables in _lookups(face.font, "GPOS", "kern"):
         seen = set()
         for st in tables:
+            if not isinstance(st, ot.PairPos):
+                continue
             for i, left in enumerate(st.Coverage.glyphs):
                 if left not in names:
                     continue
@@ -167,7 +175,7 @@ def _kern(face, names):
     return pairs
 
 
-def _position(font, styles, slots):
+def _position(font, styles, slots, *, classic=False):
     # Split pair tables by style and size to keep offsets within 16 bits.
     ids = font.getReverseGlyphMap()
     subtables = []
@@ -183,6 +191,8 @@ def _position(font, styles, slots):
             if change:
                 for left in names[a]:
                     for right in names[b]:
+                        if classic and "_liga_" not in left and "_liga_" not in right:
+                            continue
                         pairs[left, right] = (builder.buildValue({"XAdvance": change}), None)
         # A PairPos row uses two bytes plus four per pair and must fit
         # 16-bit offsets. Keep complete rows when splitting dense styles.
@@ -195,6 +205,13 @@ def _position(font, styles, slots):
             previous = left
         if batch:
             subtables.extend(builder.buildPairPosGlyphs(batch, ids))
+    if classic:
+        # Preserve historical Classic spacing except for new ligature pairs.
+        kern = font["GPOS"].table.LookupList.Lookup[2]
+        kern.LookupFlag = 8  # IgnoreMarks, including literal_liga_stop
+        kern.SubTable.extend(subtables)
+        kern.SubTableCount = len(kern.SubTable)
+        return
     if not subtables:
         # A monospaced family must not inherit Latin Modern pair kerning.
         subtables = builder.buildPairPosGlyphs({("t_0041", "t_0056"):
@@ -207,10 +224,6 @@ def _replace_kerning(font, subtables):
     # offsets. Keep both engine lookups byte-for-byte, even in WebAssembly.
     # Prepend a fresh GPOS header, directory and ExtensionPos lookup, then
     # append the per-style PairPos tables addressed by its 32-bit offsets.
-    from struct import pack, unpack_from
-    from fontTools.ttLib.tables.DefaultTable import DefaultTable
-    from fontTools.ttLib.tables.otBase import CountReference, OTTableWriter
-
     raw = font.reader["GPOS"]
     version, script, feature, directory = unpack_from(">I3H", raw)
     count, mark, cursive, kern = unpack_from(">4H", raw, directory)
@@ -221,7 +234,7 @@ def _replace_kerning(font, subtables):
     out = bytearray(pack(">I3H", version, base + script, base + feature, 10))
     delta = base + directory - 10
     out.extend(pack(">4H", 3, delta + mark, delta + cursive, 8))
-    out.extend(pack(">3H", 9, 0, n))
+    out.extend(pack(">3H", 9, 8, n))  # IgnoreMarks, as in Classic
     out.extend(pack(f">{n}H", *(6 + 2*n + 8*i for i in range(n))))
     payload = bytearray(raw)
     for pair in subtables:
@@ -233,6 +246,127 @@ def _replace_kerning(font, subtables):
     table = DefaultTable("GPOS")
     table.data = bytes(out + payload)
     font["GPOS"] = table
+
+
+def _letter_ligatures(face):
+    """Flatten native Latin liga lookups, including LM's ff + i → ffi."""
+    # Only letter sequences are safe to import. Some faces assign ligatures
+    # to punctuation such as -- or double backticks, which are source syntax.
+    letters = {name: chr(cp) for cp, name in face.cmap.items()
+               if cp < 0x180 and chr(cp).isalpha()}
+    rules = {}
+    for lookup in _lookups(face.font, "GSUB", "liga"):
+        produced = {}
+        for st in lookup:
+            if not isinstance(st, ot.LigatureSubst):
+                continue
+            for left, group in st.ligatures.items():
+                if left not in letters:
+                    continue
+                for lig in group:
+                    if not 2 <= lig.CompCount <= 4 or not all(g in letters for g in lig.Component):
+                        continue
+                    word = letters[left] + "".join(letters[g] for g in lig.Component)
+                    if len(word) <= 4:
+                        rules.setdefault(word, lig.LigGlyph)
+                        produced.setdefault(lig.LigGlyph, word)
+        letters.update(produced)
+    return rules
+
+
+def _text_directory(raw):
+    """Add a final ExtensionSubst lookup to the compiled Classic program."""
+    from engine import layout_table
+    from fontTools.ttLib import newTable
+
+    version, _, feature, directory = unpack_from(">I3H", raw)
+    count, name, offset = unpack_from(">H4sH", raw, feature)
+    if version != 0x10000 or count != 1 or name != b"ccmp":
+        raise ValueError("Expected a single ccmp feature in the math engine")
+    main, = unpack_from(">H", raw, feature + offset + 2)
+    size, = unpack_from(">H", raw, directory)
+    offsets = unpack_from(f">{size}H", raw, directory + 2)
+    payload = raw[directory + 2 + 2 * size:]
+    wrapper = newTable("GSUB")
+    wrapper.table = layout_table(ot.GSUB(), [], {"ccmp": range(main), "liga": [size]})
+    header = bytearray(wrapper.compile(TTFont()))
+    header[8:10] = pack(">H", len(header))
+    # Original branches and nested lookup indices stay unchanged. Only the
+    # directory grows by a two-byte entry and a 16-byte extension wrapper.
+    directory = pack(f">{size+2}H", size+1, *(o + 18 for o in offsets), 2 + 2 * (size + 1))
+    extension = pack(">6HI", 7, 0, 1, 8, 1, 4, 8 + len(payload))
+    return bytes(header) + directory + extension + payload
+
+
+def engine_program(raw):
+    """The last GSUB subtable varies by family. Keep all earlier bytes intact."""
+    directory, = unpack_from(">H", raw, 8)
+    size, = unpack_from(">H", raw, directory)
+    offset, = unpack_from(">H", raw, directory + 2 * size)
+    start = directory + offset
+    *fields, distance = unpack_from(">6HI", raw, start)
+    if fields != [7, 0, 1, 8, 1, 4] or start + 8 + distance > len(raw):
+        raise ValueError("Expected a final ligature lookup in TypFont Classic")
+    return raw[:start + 8 + distance]
+
+
+def _add_ligatures(font, styles, slots, raw):
+    cff = font["CFF "].cff
+    top = cff.topDictIndex[0]
+    strings = top.CharStrings
+    glyphs = list(font.getGlyphOrder())
+    metrics = font["hmtx"].metrics
+    rules, cache, boxes = {}, {}, []
+    for prefix, style in styles.items():
+        if prefix == "tt":
+            continue  # literal code always preserves separate characters
+        if style.face not in cache:
+            cache[style.face] = _letter_ligatures(style.face)
+        for word, source in cache[style.face].items():
+            seq = tuple(f"{prefix}_{ord(c):04X}" for c in word)
+            if not all(g in metrics for g in seq):
+                continue
+            if len(rules) >= 1024:
+                raise ValueError("Too many Latin ligature rules for a single lookup")
+            name = prefix + "_liga_" + "_".join(f"{ord(c):04X}" for c in word)
+            cs, width, box = style.draw(source, top.Private, cff.GlobalSubrs)
+            if name not in metrics:
+                glyphs.append(name)
+                if strings.charStringsAreIndexed:
+                    strings.charStrings[name] = len(strings.charStringsIndex)
+                    strings.charStringsIndex.append(cs)
+            strings[name] = cs
+            metrics[name] = (width, round(box[0]) if box else 0)
+            if box:
+                boxes.append((prefix, box))
+            slots[prefix].setdefault(source, []).append(name)
+            rules[seq] = name
+    if len(glyphs) > 65535:
+        raise ValueError("Too many glyphs after adding text ligatures")
+    top.charset = glyphs
+    font.setGlyphOrder(glyphs)
+    st = ot.LigatureSubst()
+    st.ligatures = rules
+    writer = OTTableWriter(tableTag="GSUB")
+    writer["LookupType"] = CountReference({"type": 4}, "type")
+    st.compile(writer, font)
+    font["GSUB"] = DefaultTable("GSUB")
+    font["GSUB"].data = engine_program(raw) + writer.getAllData()
+    return boxes
+
+
+def install_classic_ligatures(font):
+    """Append the default liga pass after the math engine and all markup."""
+    regular = _OutlineFace(TTFont(SOURCES / "lm/lmroman10-regular.otf"))
+    bold = _OutlineFace(TTFont(SOURCES / "newcm/NewCM10-Bold.otf"))
+    italic = _OutlineFace(TTFont(SOURCES / "newcm/NewCM10-Italic.otf"))
+    styles = {"t": Style(regular, 1), "tbf": Style(bold, 1), "tit": Style(italic, 1),
+              **{f"h{i}": Style(bold, s) for i, s in enumerate((1.73, 1.44, 1.2))}}
+    slots = {prefix: {name: [key] for cp, name in style.face.cmap.items()
+                      if (key := f"{prefix}_{cp:04X}") in font["hmtx"].metrics}
+             for prefix, style in styles.items()}
+    _add_ligatures(font, styles, slots, _text_directory(font.getTableData("GSUB")))
+    _position(font, styles, slots, classic=True)
 
 
 def _fit(font, styles):
@@ -250,7 +384,7 @@ def _fit(font, styles):
         style = styles[prefix]
         if cp not in style.face.cmap or (prefix == "t" and cp > 0x052F and cp not in range(0x2000, 0x2100)):
             continue  # preserve the engine's direct-input math repertoire
-        cs, w, box = style.draw(cp, top.Private, cff.GlobalSubrs)
+        cs, w, box = style.draw(style.face.cmap[cp], top.Private, cff.GlobalSubrs, space=chr(cp).isspace())
         top.CharStrings[name] = cs
         metrics[name] = (w, round(box[0]) if box else 0)
         slots[prefix].setdefault(style.face.cmap[cp], []).append(name)
@@ -259,6 +393,11 @@ def _fit(font, styles):
             xmax, ymax = max(xmax, box[2]), max(ymax, box[3])
             if not prefix.startswith("h"):
                 asc, desc = max(asc, box[3]), min(desc, box[1])
+    for prefix, box in _add_ligatures(font, styles, slots, font.reader["GSUB"]):
+        xmin, ymin = min(xmin, box[0]), min(ymin, box[1])
+        xmax, ymax = max(xmax, box[2]), max(ymax, box[3])
+        if not prefix.startswith("h"):
+            asc, desc = max(asc, box[3]), min(desc, box[1])
     head, hhea, os2 = font["head"], font["hhea"], font["OS/2"]
     head.xMin, head.yMin = floor(xmin), floor(ymin)
     head.xMax, head.yMax = ceil(xmax), ceil(ymax)
@@ -281,7 +420,7 @@ def _metadata(font, family, styles, license_text, ofl):
     top.FullName, top.FamilyName = family, family
     credit = "\n".join(dict.fromkeys([MATH_COPYRIGHT, *(s.face.copyright for s in styles.values())]))
     text = "Text faces: " + ", ".join(dict.fromkeys(s.face.label for s in styles.values()))
-    names = {0: credit, 1: family, 3: f"{family} 2.0", 4: family, 6: ps,
+    names = {0: credit, 1: family, 3: f"{family} 2.1", 4: family, 6: ps,
              10: CREDITS + "\n" + text, 13: license_text,
              14: "https://openfontlicense.org/" if ofl else URL + "/blob/main/docs/licenses.md"}
     table = font["name"]
@@ -292,12 +431,12 @@ def _metadata(font, family, styles, license_text, ofl):
 
 
 def build(styles, family, output, license_text, ofl, *, template=TEMPLATE, fast=False):
-    """Retain the engine's original glyph order and raw GSUB/GDEF tables."""
+    """Retain engine glyph IDs, math lookups and GDEF while replacing text features."""
     if len(license_text.encode("utf-16-be")) > 49000:
         raise ValueError("Combined notices exceed the OpenType name table limit")
     with TTFont(template, recalcBBoxes=False) as font:
-        if font["name"].getDebugName(1) != "TypFont Classic" or font["head"].fontRevision != 2.0:
-            raise ValueError("Expected the TypFont Classic 2.0 engine")
+        if font["name"].getDebugName(1) != "TypFont Classic" or font["head"].fontRevision != round(2.1 * 65536) / 65536:
+            raise ValueError("Expected the TypFont Classic 2.1 engine")
         _fit(font, styles)
         notice = _metadata(font, family, styles, license_text, ofl)
         notice += "\nStyle scales\n" + "\n".join(
@@ -311,18 +450,16 @@ def build(styles, family, output, license_text, ofl, *, template=TEMPLATE, fast=
         with TTFont(otf, recalcBBoxes=False, recalcTimestamp=False) as web:
             web.flavor = "woff2"
             woff = BytesIO()
-            if fast:
-                # The local worker trades a larger download for shorter build
-                # time. Always restore the original Brotli function afterwards.
-                from fontTools.ttLib.woff2 import brotli
-                compress = brotli.compress
-                try:
-                    brotli.compress = partial(compress, quality=5)
-                    web.save(woff)
-                finally:
-                    brotli.compress = compress
-            else:
+            # TexFont 2.2's larger Brotli blocks reduce distribution size.
+            # In a Web Worker prefer faster compression and lower memory use.
+            from fontTools.ttLib.woff2 import brotli
+            compress = brotli.compress
+            try:
+                options = {"quality": 5} if fast else {"lgblock": 24}
+                brotli.compress = partial(compress, **options)
                 web.save(woff)
+            finally:
+                brotli.compress = compress
         out.with_suffix(".otf").write_bytes(otf.getvalue())
         out.with_suffix(".woff2").write_bytes(woff.getvalue())
         return notice

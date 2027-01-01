@@ -1,4 +1,4 @@
-"""Check compatibility and compare each built family to TypFont v1.0.0."""
+"""Check layout compatibility and compare shaping speed against TypFont v2.0.0."""
 import argparse
 from functools import cache
 from pathlib import Path
@@ -7,6 +7,8 @@ from time import perf_counter_ns
 
 from fontTools.pens.recordingPen import RecordingPen
 import uharfbuzz as hb
+
+from fidelity import REFERENCES, ROOT
 
 
 CASES = {
@@ -19,15 +21,17 @@ CASES = {
     "Editing": "$x = (-b plus.minus sqrt(b^2 -",
     "Styles": "*Travel AV* and _italic_ with `code`.",
     "Heading": "= Classic Type",
+    "Ligatures": "Office affinity and final flight",
+    "Literal code": "`Office file`",
 }
 
 
-def layout(font, text):
-    """Include all visible pieces, independent of the order of the glyph table."""
+def layout(font, text, *, liga=True):
+    """Return every visible glyph and position independent of glyph ID changes."""
     buf = hb.Buffer()
     buf.add_str(text)
     buf.guess_segment_properties()
-    hb.shape(font, buf)
+    hb.shape(font, buf, {"liga": liga})
     pen = 0
     ink = []
     for info, pos in zip(buf.glyph_infos, buf.glyph_positions, strict=True):
@@ -41,44 +45,6 @@ def layout(font, text):
     return ink, pen
 
 
-def expected_layout(name, ink, width):
-    """Adjust v1.0.0 positions only for the change in fraction side padding.
-
-    Each side shrank from 0.12 to 0.10 em. In the matrix one fraction sets
-    each column's width, so each entire column shifts by a different amount.
-    """
-    if name == "Matrix":
-        def shift(glyph, x):
-            right = x > width / 2
-            if glyph.startswith("piece_dl_"):
-                return 80 if right else 0
-            return 60 if right else 20
-
-        return [(g, x - shift(g, x), y) for g, x, y in ink], width - 80
-    if name in ("Mixed text", "Quadratic", "Limits"):
-        # Each contains one fraction immediately after an equals sign.
-        split = next(i + 1 for i, (g, _, _) in enumerate(ink) if g == "piece_g0_s3D")
-        # A trailing full stop after the math moves by both padding changes.
-        rest = [(g, x - (40 if g == "t_002E" else 20), y) for g, x, y in ink[split:]]
-        return ink[:split] + rest, width - 40
-    return ink, width
-
-
-def relative_layout(ink):
-    """Allow new prose widths and keep every inline formula internally fixed."""
-    result = []
-    origin = None
-    for glyph, x, y in ink:
-        if glyph.startswith("piece_"):
-            if origin is None:
-                origin = x
-            result.append((glyph, x - origin, y))
-        else:
-            origin = None
-            result.append((glyph, None, y))
-    return result
-
-
 @cache
 def outline(font, name):
     pen = RecordingPen()
@@ -86,24 +52,66 @@ def outline(font, name):
     return pen.value
 
 
-def compare_layout(fonts, name, text):
-    original = fonts[0]
-    expected, total = expected_layout(name, *layout(original, text))
-    for font in fonts[1:]:
-        family = font.face.get_name(1)
-        classic = family == "TypFont Classic"
-        ink, width = layout(font, text)
-        if classic or (text.startswith("$") and text.endswith("$")):
-            matches = (ink, width) == (expected, total)
-        else:
-            matches = relative_layout(ink) == relative_layout(expected)
-        if not matches:
-            raise ValueError(f"{family} changed layout in {name}: {text}")
-        for glyph, _, _ in ink:
-            if not classic and not glyph.startswith("piece_"):
-                continue
-            if outline(font, glyph) != outline(original, glyph):
-                raise ValueError(f"{family} changed the outline of {glyph} in {name}")
+@cache
+def newcm():
+    path = ROOT / "sources/newcm/NewCMMath-Regular.otf"
+    return hb.Font(hb.Face(path.read_bytes()))
+
+
+def native_parenthesis(font, glyph, side, variant=""):
+    # The matrix uses Typst's 2.092 em design. Ordinary delimiters use
+    # the unscaled 0.996 em design. Compare each complete cubic contour.
+    name = ("parenleft" if side == "(" else "parenright") + variant
+    if outline(font, glyph) != outline(newcm(), name):
+        raise ValueError(f"Expected native {name} outline in {glyph}")
+
+
+def matrix_layout(ink, width):
+    # Each of the two columns is as wide as the script-sized fraction in
+    # it. Each side of the fraction loses 30 units of padding. Both columns
+    # shift by the change in the left parenthesis width, then by -30 / -90.
+    left, *cells, right = ink
+    if not (left[0].startswith("piece_dl_0028_") and right[0].startswith("piece_dl_0029_")
+            and left[1:] == (0, 0) and right[2] == 0):
+        raise ValueError(f"Invalid matrix frame {left}, {right}")
+    new_side = newcm().get_glyph_h_advance(newcm().glyph_from_string("parenleft.v5"))
+    old_side = width - right[1]
+    shift = new_side - old_side
+    # NewCM's script numerator shift changes from 269 to 276, rounded
+    # to 270 and 275 in the layout engine. Only the two 1s move up.
+    expected = []
+    correction = 0
+    for glyph, x, y in cells:
+        dx = shift - (30 if x < width / 2 else 90) + correction
+        dy = 5 if glyph == "piece_g2_n1" else 0
+        expected.append((glyph, x + dx, y + dy))
+        # Single-cell advances match the 10-unit return grid. Each zero
+        # now advances by 400 units instead of 399.
+        if glyph == "piece_g1_n0":
+            correction += 1
+    return expected, width + 2 * shift - 120 + correction, new_side
+
+
+def compare_layout(original, font, name, text):
+    family = font.face.get_name(1)
+    expected, total = layout(original, text)
+    # The new optional liga pass can be disabled to recover v2.0.0 text.
+    # The fidelity benchmark also checks the default, enabled ligatures.
+    ink, width = layout(font, text, liga=name != "Ligatures")
+    if name == "Matrix":
+        native_parenthesis(font, ink[0][0], "(", ".v5")
+        native_parenthesis(font, ink[-1][0], ")", ".v5")
+        expected, total, side = matrix_layout(expected, total)
+        if ink[0][1:] != (0, 0) or ink[-1][1:] != (width - side, 0):
+            raise ValueError(f"{family} misplaced matrix parentheses")
+        ink = ink[1:-1]
+    if (ink, width) != (expected, total):
+        raise ValueError(f"{family} changed layout in {name}: {text}")
+    for glyph, _, _ in ink:
+        if name == "Limits" and glyph.startswith("piece_dl_"):
+            native_parenthesis(font, glyph, chr(int(glyph.split("_")[2], 16)))
+        elif outline(font, glyph) != outline(original, glyph):
+            raise ValueError(f"{family} changed the outline of {glyph} in {name}")
 
 
 def measure(font, text, count):
@@ -130,34 +138,33 @@ def timings(fonts, text):
 
 
 def report(label, values):
-    old = values[0]
-    cells = [f"{v:,.2f} ({v / old - 1:+.1%})" for v in values[1:]]
-    print(f"| {label} | {old:,.2f} | " + " | ".join(cells) + " |")
+    cells = []
+    for old, new in zip(values[::2], values[1::2], strict=True):
+        cells.append(f"{old:,.2f} → {new:,.2f} ({new / old - 1:+.1%})")
+    print(f"| {label} | " + " | ".join(cells) + " |")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path, help="v1.0.0 folder containing typfont.otf and typfont.woff2")
+    parser.add_argument("baseline", type=Path, help="v2.0.0 folder containing all four OTF and WOFF2 pairs")
     parser.add_argument("candidate", type=Path, nargs="?", default=Path("dist"))
     args = parser.parse_args()
-    stems = [args.baseline / "typfont", args.candidate / "typfont-classic",
-             args.candidate / "typfont", args.candidate / "typfont-inter",
-             args.candidate / "typfont-jetbrains-mono"]
+    stems = [folder / key for key in REFERENCES for folder in (args.baseline, args.candidate)]
     fonts = [hb.Font(hb.Face(p.with_suffix(".otf").read_bytes())) for p in stems]
-    if fonts[0].face.get_name(5) != "Version 1.000":
-        parser.error("Expected the published TypFont v1.0.0 OTF as baseline")
-    labels = ("Classic", "Libertinus", "Inter", "JetBrains Mono")
-    for font, path, label in zip(fonts[1:], stems[1:], labels, strict=True):
-        if font.face.get_name(1) != f"TypFont {label}":
-            parser.error(f"Expected TypFont {label} in {path}.otf")
-    for name, text in CASES.items():
-        compare_layout(fonts, name, text)
+    labels = [ref.label for ref in REFERENCES.values()]
+    for old, new, label in zip(fonts[::2], fonts[1::2], labels, strict=True):
+        if old.face.get_name(5) != "Version 2.000":
+            parser.error(f"Expected the published TypFont v2.0.0 OTF for {label}")
+        if any(font.face.get_name(1) != f"TypFont {label}" for font in (old, new)):
+            parser.error(f"Mismatched family in {label} comparison")
+        for name, text in CASES.items():
+            compare_layout(old, new, name, text)
 
-    print(f"Passed {len(CASES)} v1.0.0 layout and outline checks in each of four families.\n")
+    print(f"Passed {len(CASES)} v2.0.0 compatibility checks in each of four families.\n")
     print("HarfBuzz", hb.version_string(), "· median of 9 interleaved batches · 50 shapes per batch")
-    print("\nChanges relative to v1.0.0. Negative values mean smaller files or less time.\n")
-    print("| Metric | v1.0.0 | " + " | ".join(labels) + " |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: |")
+    print("\nEach cell compares v2.0.0 → candidate. Negative changes mean smaller files or less time.\n")
+    print("| Metric | " + " | ".join(labels) + " |")
+    print("| --- |" + " ---: |" * len(labels))
     for suffix in ("otf", "woff2"):
         sizes = [s.with_suffix("." + suffix).stat().st_size / 1024 for s in stems]
         report(f"{suffix.upper()} (KiB)", sizes)

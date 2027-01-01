@@ -103,10 +103,19 @@ def install(e, cmap, math_glyphs):
     e.ctx([([text["\\"]], {dollar: escaped}, [])], see=text.values(), base=True,
           tag="escaped dollar in markup")
     stop = e.mark("literal_math_end")
-    protected = {text[ch]: e.mark(f"literal_{ord(ch)}") for ch in "_*"}
-    e.ctx([([dollar], {dollar: stop, **protected}, [])], see={stop}, tag="literal math")
+    letters = {g for ch, g in text.items() if ch.isalpha() and ord(ch) < 0x180}
+    protected = {g: e.mark(f"literal_{ord(ch)}") for ch, g in text.items()
+                 if ch in "_*" or g in letters}
+    # Keep the previous protected letter visible so a long unfinished
+    # formula never needs to scan all the way back to the opening dollar.
+    e.ctx([([{dollar, *protected.values()}], {dollar: stop, **protected}, [])],
+          see={stop}, tag="literal math")
     for delimiter, style in (("*", "tbf"), ("_", "tit")):
         _emphasis(e, text, delimiter, style, {dollar, stop}, {*math_glyphs, "nul", escaped})
-    e.simple({stop: dollar, escaped: dollar, **{v: k for k, v in protected.items()}}, "restore literal math")
+    # A zero-width boundary keeps the final, optional text ligature pass
+    # from joining letters in source like $floor(. Kerning ignores marks.
+    boundary = e.mark("literal_liga_stop")
+    restore = {v: [k, boundary] if k in letters else k for k, v in protected.items()}
+    e.simple({stop: dollar, escaped: dollar, **restore}, "restore literal math")
     _headings(e, text)
     _leave(e, cmap, text)

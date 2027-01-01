@@ -22,7 +22,7 @@ def engine(force=False):
     verify_sources()
     inputs = [*Path("src").glob("*.py"), Path("src/cm.json"), Path("uv.lock"),
               *SOURCES.glob("newcm/*.otf"), *SOURCES.glob("lm/*.otf")]
-    inputs = [p for p in inputs if p.name not in ("build.py", "variants.py")]
+    inputs = [p for p in inputs if p.name != "build.py"]
     if force or any(not path.is_file() or any(p.stat().st_mtime_ns > path.stat().st_mtime_ns
                                                 for p in inputs)
                     for path in [TEMPLATE, TEMPLATE.with_suffix(".woff2")]):

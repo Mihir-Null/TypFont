@@ -75,6 +75,7 @@
             <span role="status"></span>
           </div>
         </div>
+        <p id="vector-note" hidden>This browser flattens stacked math. Your preview uses a local copy of HarfBuzz to position the glyphs.</p>
         <p id="font-error" role="alert" hidden>TypFont couldn’t load. You can still edit and copy the source. Reload the page to retry.</p>
         <div class="tip">
           <span id="hint">Type math between <code>$</code> signs or try <code>*bold*</code>.</span>
@@ -134,6 +135,9 @@
         <div><h3>Set notation</h3><span aria-hidden="true">$lr(\{x mid(|) x/2 \})$</span><code>$lr(\{x mid(|) x/2 \})$</code></div>
         <div><h3>Reversed cases</h3><span aria-hidden="true">$cases(reverse: #true,x,y)$</span><code>$cases(reverse: #true,x,y)$</code></div>
         <div><h3>Vectors</h3><span aria-hidden="true">$vec(x,y,delim: chevron)$</span><code>$vec(x,y,delim: chevron)$</code></div>
+        <div><h3>Ligature sample</h3><span class="extended" aria-hidden="true">Office affinity</span><code>Office affinity</code></div>
+        <div><h3>Tall delimiters</h3><span class="extended" aria-hidden="true">$vec(a,b,c,d)$</span><code>$vec(a,b,c,d)$</code></div>
+        <div><h3>Binomial coefficients</h3><span class="extended" aria-hidden="true">$binom(n/2,k/3)$</span><code>$binom(n/2,k/3)$</code></div>
       </div>
       <details id="symbols" hidden>
         <summary>Find a symbol</summary>
@@ -154,7 +158,7 @@
           <h3>On your computer</h3>
           <p>Open <a id="desktop" download href="./typfont.otf">typfont.otf</a> and choose Install. In an app that supports OpenType shaping, select <strong id="installed-family">TypFont Libertinus</strong> and type <code>$a/b$</code>. The closing dollar sign stacks the fraction.</p>
           <p>Choose a <a href="#variant">base font</a> in the editor to update both download links. The <a href="https://github.com/Mihir-Null/TypFont/releases/latest">latest release</a> has all four families.</p>
-          <p>Keep the source on one line and leave ligatures enabled. To stack steps, type a backslash followed by a space. Put <code>&amp;</code> before each equals sign to line them up. Allow extra line height for tall equations.</p>
+          <p>Keep the source on one line. Standard ligatures join letters such as <code>ffi</code> where the text font supports them. Turning them off leaves math enabled. To stack steps, type a backslash followed by a space. Put <code>&amp;</code> before each equals sign to line them up. Allow extra line height for tall equations.</p>
           <p>The playground can preview one equation pasted across multiple lines. Copy source keeps your line breaks. On the web, Copy link puts your text in the URL after <code>#</code>. Anyone with the link can read it.</p>
         </div>
         <div>
@@ -183,7 +187,7 @@ textarea {
     <section class="about">
       <h2>How it works</h2>
       <div>
-        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. Switch fonts to see the source. The math works even with JavaScript turned off.</p>
+        <p>TypFont uses OpenType rules to replace and position glyphs. The text stays exactly as you typed it. Switch fonts to see the source. The font works without JavaScript in compatible applications. If your browser draws stacked symbols on one line, the playground uses a local HarfBuzz preview.</p>
         <p>Screen readers receive the Typst source. When publishing math, provide a description or semantic markup such as <a href="https://developer.mozilla.org/en-US/docs/Web/MathML">MathML</a>.</p>
         <p>The font recognizes <a href="https://github.com/Mihir-Null/TypFont#readme">a subset of Typst math and text markup</a>. It cannot run Typst code, import packages, or lay out a document. Results depend on how your app shapes text.</p>
       </div>
@@ -194,6 +198,7 @@ textarea {
     <p>TypFont builds on <a href="https://github.com/theblazehen/texfont">TexFont</a> by Jasmin Le Roux (theblazehen).</p>
     <p><a href="https://github.com/Mihir-Null/TypFont/blob/main/LICENSE">MIT code</a>
       <a href="./NOTICE.md">Font licenses and credits</a>
+      <a href="./HarfBuzz-LICENSE.txt">HarfBuzz credits</a>
     </p>
   </footer>
 </body>

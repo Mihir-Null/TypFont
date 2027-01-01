@@ -1,4 +1,5 @@
 """Inspect the final positioning program without normalizing hidden glyphs."""
+from struct import unpack_from
 import unittest
 
 import uharfbuzz as hb
@@ -14,6 +15,22 @@ def raw(text):
     return [(font.glyph_to_string(i.codepoint), i.cluster, p.x_advance)
             for i, p in zip(b.glyph_infos, b.glyph_positions)]
 
+
+def reverse_indices():
+    """Identify GSUB reverse chaining, including extension lookups."""
+    table = font.face.reference_table("GSUB").data
+
+    def u16(offset):
+        return unpack_from(">H", table, offset)[0]
+
+    directory = u16(8)
+    for index in range(u16(directory)):
+        start = directory + u16(directory + 2 * (index + 1))
+        kind = u16(start)
+        if kind == 7:
+            kind = u16(start + u16(start + 6) + 2)
+        if kind == 8:
+            yield index
 
 class PlacementTests(unittest.TestCase):
     def test_cluster_and_advance(self):
@@ -40,6 +57,40 @@ class PlacementTests(unittest.TestCase):
             expected = shape(text)[:3]
             self.assertEqual(shape(text, {"curs": False, "mkmk": False})[:3], expected)
             self.assertEqual(shape(text, {"mark": False})[:3], expected)
+
+    def test_shaper_without_reverse_chaining(self):
+        # Simulate the missing OpenType operation, without relying on a
+        # particular Windows/DirectWrite version in the build environment.
+        reverse = set(reverse_indices())
+        self.assertTrue(reverse)
+        skipped = set()
+
+        def trace(message):
+            if message.startswith("start lookup ") and "feature 'ccmp'" in message:
+                index = int(message.split()[2])
+                if index in reverse:
+                    skipped.add(index)
+                    return False
+            return True
+
+        def stream(source, disable):
+            b = hb.Buffer()
+            b.add_str(source)
+            b.guess_segment_properties()
+            if disable:
+                b.set_message_func(trace)
+            hb.shape(font, b)
+            return [(i.codepoint, p.x_advance, p.x_offset, p.y_offset)
+                    for i, p in zip(b.glyph_infos, b.glyph_positions, strict=True)]
+
+        for source in ("$a/b$", "$mat(11,2;3,444)$", "$vec(a,22,333,d,e,f,g,88)$",
+                       r"$lr(\{x mid(|) a/b mid(|) y \})$"):
+            with self.subTest(source=source):
+                skipped.clear()
+                reference = stream(source, False)
+                self.assertTrue(any(y for _, _, _, y in reference))
+                self.assertEqual(stream(source, True), reference)
+                self.assertEqual(skipped, reverse)
 
     def test_overflow_switches_to_cursive(self):
         # Five hexadecimal digits cover just under 1,049 em. Do not wrap

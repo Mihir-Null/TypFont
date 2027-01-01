@@ -445,7 +445,7 @@ def _groups(e, depth, kinds, selectors, fence_tokens):
     for name, (table, pair) in tables.items():
         left, right = pair
         prefix = ["group_lr", "L_" + kinds.get(left, "none")] if pair.strip() else []
-        suffix = ["R_" + kinds.get(right, "none"), "group_close"] if pair.strip() else []
+        suffix = ["R_" + kinds.get(right, "none"), mark("table_fence"), "group_close"] if pair.strip() else []
         begin[name] = [A, *prefix, "MK_" + table, "group_matrix", "group_open"]
         finish[name] = ["group_close", "group_close", *suffix, Z]
 

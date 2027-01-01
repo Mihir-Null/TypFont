@@ -1,4 +1,4 @@
-"""Exercise the standalone custom font compiler from file: with Chromium offline."""
+"""Exercise the standalone custom font compiler from file: with networking disabled."""
 from io import BytesIO
 import os
 from pathlib import Path
@@ -15,10 +15,11 @@ import uharfbuzz as hb
 FAMILY = "TypFont Sample"
 INTER = Path("sources/inter")
 MONO = Path("sources/jetbrains")
-LICENSES = [INTER / "OFL.txt", MONO / "OFL.txt"]
+LIBERTINUS = Path("sources/libertinus")
+LICENSES = [INTER / "OFL.txt", MONO / "OFL.txt", LIBERTINUS / "OFL.txt"]
 # Source file, typed markup, expected text slot, configured scale.
 STYLES = {
-    "regular": (INTER / "Inter-Regular.otf", "H", "t_0048", 1.125),
+    "regular": (LIBERTINUS / "LibertinusSerif-Regular.otf", "H", "t_0048", 1.125),
     "italic": (INTER / "Inter-Italic.otf", "_H_", "tit_0048", 1.125),
     "bold": (INTER / "Inter-Bold.otf", "*H*", "tbf_0048", 1.125),
     "heading": (MONO / "JetBrainsMono-Bold.ttf", "= H", "h0_0048", 1.125 * 1.3),
@@ -55,6 +56,8 @@ def check_downloads(folder):
             advance = original["hmtx"][original.getBestCmap()[ord("H")]][0]
             expected = round(advance * scale * font.face.upem / original["head"].unitsPerEm)
         assert shape(text)[slot].x_advance == expected, text
+    assert "t_liga_0066_0066_0069" in shape("Office")
+    assert {"tt_0066", "tt_0069", "t_0066", "t_006C"} <= shape("`Office` $floor(").keys()
     fraction = shape("$a/b$")
     assert fraction["g1_a"].y_offset > 0 > fraction["g1_b"].y_offset
     assert any(name.startswith("bar_") for name in fraction)
@@ -120,10 +123,17 @@ def run(browser, folder):
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
-    assert not page.evaluate("navigator.onLine")
+    chromium = browser.browser_type.name == "chromium"
+    if chromium:
+        assert not page.evaluate("navigator.onLine")
     csp = page.locator('meta[http-equiv="Content-Security-Policy"]').get_attribute("content")
     assert "connect-src 'none'" in csp
-    check_guardrails(page)
+    if chromium:
+        check_guardrails(page)
+    else:
+        page.locator("#license").set_input_files(LICENSES)
+        page.locator("#family").fill(FAMILY)
+        page.locator("#rights").check()
     page.locator("#settings summary").click()
     for role, (path, *_) in STYLES.items():
         page.locator("#" + role).set_input_files(path)
@@ -135,6 +145,8 @@ def run(browser, folder):
     assert page.locator("#preview").is_visible(), page.get_by_role("status").inner_text()
     assert page.locator("#title").inner_text() == FAMILY
     assert page.evaluate("document.fonts.check('28px LocalPreview')")
+    if "HarfBuzz" in page.get_by_role("status").inner_text():
+        assert page.locator("#preview svg path").count() > 3
     downloads = {"otf": "typfont-custom.otf", "woff2": "typfont-custom.woff2", "notice": "NOTICE.txt"}
     for key, filename in downloads.items():
         with page.expect_download() as event:
@@ -145,16 +157,21 @@ def run(browser, folder):
     assert page.locator("#result").is_hidden()
     assert not errors, errors
     external = [u for u in requests if urlsplit(u).scheme not in {"data", "blob"}]
-    assert external == [url], external
+    # Firefox does not emit a Playwright request event for file: navigation.
+    assert (external == [url] or not external and browser.browser_type.name == "firefox"), external
     context.close()
     check_downloads(folder)
 
 
 if __name__ == "__main__":
-    with sync_playwright() as playwright, TemporaryDirectory() as directory:
-        chromium = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM"))
-        try:
-            run(chromium, Path(directory))
-            print(f"Offline custom generator passed in Chromium {chromium.version}")
-        finally:
-            chromium.close()
+    with sync_playwright() as playwright:
+        for name in os.getenv("BROWSERS", "chromium").split(","):
+            name = name.strip()
+            executable = os.getenv("CHROMIUM") if name == "chromium" else None
+            browser = playwright[name].launch(executable_path=executable)
+            try:
+                with TemporaryDirectory() as directory:
+                    run(browser, Path(directory))
+                print(f"Offline custom generator passed in {name} {browser.version}")
+            finally:
+                browser.close()

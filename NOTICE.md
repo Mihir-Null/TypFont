@@ -8,6 +8,10 @@ We adapted the [TexFont source at 6275b4a](https://github.com/theblazehen/texfon
 
 For TypFont 1.0, we reviewed [TexFont through v2.0.0](https://github.com/theblazehen/texfont/tree/52778d4bea36003cf825ff27e2650d8ad2c769d5). We adapted its mark attachment and width accumulation, cluster handling, CFF outline sharing, matrix centering and browser measurements. Our [review of the changes](https://github.com/Mihir-Null/TypFont/blob/main/docs/upstream.md) explains where we used Typst’s own measurements and syntax.
 
+For TypFont 2.1 we reviewed [TexFont through v2.2.0](https://github.com/theblazehen/texfont/tree/9d8691dd15634a0a21b6a78e755526c8cc1635e6). We adapted work by Jasmin Le Roux and [PabloPC05](https://github.com/PabloPC05) on width calculation, forward lookup alternatives, CFF outlines, WOFF2 compression, cross-version tests and browser previews under the same MIT license.
+
+The playground and custom generator include [harfbuzzjs and HarfBuzz](https://github.com/Mihir-Null/TypFont/blob/main/docs/webkit.md) for local preview. The downloads include `HarfBuzz-LICENSE.txt` and the standalone generator displays the notices under **Preview licenses**. Other embedded software has its own [runtime notices](https://github.com/Mihir-Null/TypFont/blob/main/docs/runtime.md).
+
 ## Font manifest
 
 The following families are independent TypFont adaptations. Each listed filename stem covers both `.otf` and `.woff2`. The [source manifest](https://github.com/Mihir-Null/TypFont/blob/main/sources/README.md) identifies every original file, version and license.

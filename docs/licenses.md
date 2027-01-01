@@ -2,6 +2,8 @@
 
 The [MIT license](../LICENSE) covers the TypFont generator, tests and playground code. The source fonts and generated font files have separate terms. [NOTICE.md](../NOTICE.md) lists the generated families, changes, copyright holders, trademarks and sources. The [input manifest](../sources/README.md) identifies the exact files used.
 
+The playground also bundles a local preview engine. Keep `HarfBuzz-LICENSE.txt` with the distributed preview files. See the [preview notices](webkit.md#packaging-and-tests) and the [custom generator runtime](runtime.md) for the embedded dependencies.
+
 ## Sharing a bundled family
 
 Keep the font’s copyright, family, description and license metadata intact. For redistribution, the simplest option is to share the full TypFont ZIP. If you repackage fonts, include the manifest, original notices and corresponding licenses. This also applies when you serve a WOFF2 on a website.
